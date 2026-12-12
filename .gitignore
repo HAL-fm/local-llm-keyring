@@ -1,0 +1,4 @@
+target/
+.env
+# Local hand-off notes; never part of the repository.
+*-prompt.md

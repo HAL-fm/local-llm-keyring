@@ -1,0 +1,3 @@
+# LF on every platform: an image document whose fence ends in a
+# carriage return is not read as one.
+* text=auto eol=lf

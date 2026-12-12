@@ -1,0 +1,29 @@
+[package]
+name = "local-llm-keyring"
+description = "A Diverge tool container: the keyring that holds the connection to a local OpenAI-compatible model server (LiteLLM, vLLM, llama.cpp, Ollama, LM Studio)"
+publish = false
+# The image's version: what its release is tagged, beside `latest`.
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "local-llm-keyring"
+path = "src/main.rs"
+
+[dependencies]
+diverge-sdk = { workspace = true }
+axum = { version = "0.8.9" }
+rmcp = { version = "3.11.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+schemars = { version = "1.2.3" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres"] }
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+# Outbound HTTP(S) to the model server. `rustls` is what diverge-sdk already uses, so the
+# build gains no second TLS stack.
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "net", "rt-multi-thread", "sync", "time", "io-util"] }

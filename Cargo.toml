@@ -1,0 +1,15 @@
+# local-llm-keyring: a Diverge tool image that holds the connection to a
+# local OpenAI-compatible model server (LiteLLM proxy, vLLM, llama.cpp,
+# Ollama, LM Studio, ...).
+[workspace]
+resolver = "3"
+members = ["local-llm-keyring"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+# The Diverge SDK, from crates.io. One exact version: it is the version
+# of Diverge the image is built for.
+diverge-sdk = { version = "1.0.3" }
