@@ -12,4 +12,4 @@ license = "MIT"
 [workspace.dependencies]
 # The Diverge SDK, from crates.io. One exact version: it is the version
 # of Diverge the image is built for.
-diverge-sdk = { version = "1.0.3" }
+diverge-sdk = { version = "1.0.5" }
