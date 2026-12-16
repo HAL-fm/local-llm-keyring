@@ -133,8 +133,7 @@ What a release publishes:
 One-time setup, by the owner of the registry namespace:
 
 1. Sign in at `identity.diverge.network` and set the account's username (permanent): it is the namespace.
-   **TODO(registry-namespace):** not chosen yet; put it in `release-local-llm-keyring.yml` in place of
-   `TODO-registry-namespace`.
+   The namespace is `joeberg` (set in `release-local-llm-keyring.yml`).
 2. Create the public registry repository `<namespace>/local-llm-keyring` (`"is_private":false`).
 3. Add this GitHub repository as its trusted publisher, by GitHub's numeric `owner_id` and
    `repository_id` (`gh api repos/HAL-fm/local-llm-keyring --jq '{owner_id: .owner.id, repository_id: .id}'`).
@@ -149,7 +148,7 @@ Each release:
 Templates name the image by digest, never by tag:
 
 ```json
-{"digest": "sha256:TODO", "references": [{"registry": "registry.diverge.network", "name": "TODO-registry-namespace/local-llm-keyring"}]}
+{"digest": "sha256:TODO", "references": [{"registry": "registry.diverge.network", "name": "joeberg/local-llm-keyring"}]}
 ```
 
 **TODO(image-reference):** fill in the digest and namespace after the first release, with the Diverge
