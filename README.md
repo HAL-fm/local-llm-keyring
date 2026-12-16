@@ -1,6 +1,6 @@
 # local-llm-keyring
 
-[![ci](https://github.com/josephgarrigan/local-llm-keyring/actions/workflows/ci.yml/badge.svg)](https://github.com/josephgarrigan/local-llm-keyring/actions/workflows/ci.yml)
+[![ci](https://github.com/HAL-fm/local-llm-keyring/actions/workflows/ci.yml/badge.svg)](https://github.com/HAL-fm/local-llm-keyring/actions/workflows/ci.yml)
 
 A [Diverge](https://diverge.network) tool image that holds the **connection to one local OpenAI-compatible
 model server** and lets agents test and use it: a **LiteLLM proxy**, **vLLM**, **llama.cpp** (`llama-server`),
