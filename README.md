@@ -110,8 +110,49 @@ Test on a Diverge installation: `diverge run images build`, then declare the ima
 
 ## Release
 
-By hand only (`workflow_dispatch`), through a registry trusted publisher. The release workflows are not
-in the repository yet; they will be added later. Until then, build and test locally (`cargo test`, and the
-container build above).
+Releases go to [registry.diverge.network](https://registry.diverge.network) as one multi-platform image
+(`linux/amd64` and `linux/arm64`), by hand only (`workflow_dispatch`), through a registry trusted
+publisher. No registry secret is stored in this repository: each run proves which GitHub repository it is
+to `identity.diverge.network` (GitHub OIDC, `id-token: write`) and gets a publisher token good for an hour.
+The workflows are Diverge's own, from `diverge-skills/diverge-development/assets/github/`:
+
+| file | what it is |
+|---|---|
+| `.github/workflows/release-local-llm-keyring.yml` | run by hand; names the image, its folder and the registry namespace |
+| `.github/workflows/release-image.yml` | the release itself: version, build per platform, publish |
+| `.github/actions/sign-in/action.yml` | signs `docker` in to the registry as this repository |
+| `.github/scripts/diverge_version.py` | reads the Diverge version the image is built for from `diverge-sdk` |
+
+What a release publishes:
+
+- `registry.diverge.network/<namespace>/local-llm-keyring:<version>` and `:latest`, where `<version>` is
+  the `version` in `local-llm-keyring/Cargo.toml`.
+- The image's `diverge_version` at the registry is the exact `diverge-sdk` version in the workspace
+  `Cargo.toml` (currently `1.0.5`).
+
+One-time setup, by the owner of the registry namespace:
+
+1. Sign in at `identity.diverge.network` and set the account's username (permanent): it is the namespace.
+   **TODO(registry-namespace):** not chosen yet; put it in `release-local-llm-keyring.yml` in place of
+   `TODO-registry-namespace`.
+2. Create the public registry repository `<namespace>/local-llm-keyring` (`"is_private":false`).
+3. Add this GitHub repository as its trusted publisher, by GitHub's numeric `owner_id` and
+   `repository_id` (`gh api repos/HAL-fm/local-llm-keyring --jq '{owner_id: .owner.id, repository_id: .id}'`).
+
+Each release:
+
+1. Raise `version` in `local-llm-keyring/Cargo.toml` (and `diverge-sdk` when Diverge releases a new
+   version), run `cargo check`, and commit `Cargo.lock` with it.
+2. Build and test the image on a Diverge installation (`diverge run images build`, then call its tools).
+3. `gh workflow run release-local-llm-keyring.yml`, then `gh run watch`. The run summary gives the digest.
+
+Templates name the image by digest, never by tag:
+
+```json
+{"digest": "sha256:TODO", "references": [{"registry": "registry.diverge.network", "name": "TODO-registry-namespace/local-llm-keyring"}]}
+```
+
+**TODO(image-reference):** fill in the digest and namespace after the first release, with the Diverge
+version it is built for.
 
 MIT licensed.
