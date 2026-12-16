@@ -10,9 +10,6 @@
 #                                   identity.diverge.network account that owns the
 #                                   registry repository
 #
-# TODO(registry-namespace): replace TODO-registry-namespace below with the
-# permanent identity.diverge.network username once it is chosen. Until then a
-# run fails in its first job ("would not take a push"), before any build or push.
 #
 # Before the first run, the registry repository must exist (public), with this
 # GitHub repository added as its trusted publisher. See README, "Release".
@@ -40,4 +37,4 @@ jobs:
     with:
       image: local-llm-keyring
       folder: local-llm-keyring
-      namespace: TODO-registry-namespace  # TODO(registry-namespace): the identity.diverge.network username
+      namespace: joeberg  # identity.diverge.network username
