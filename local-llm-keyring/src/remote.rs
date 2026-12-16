@@ -23,7 +23,10 @@ pub struct Remote {
 
 impl std::fmt::Debug for Remote {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Remote").field("endpoint", &self.endpoint).field("api_key", &self.api_key.as_ref().map(|_| "<set>")).finish()
+        f.debug_struct("Remote")
+            .field("endpoint", &self.endpoint)
+            .field("api_key", &self.api_key.as_ref().map(|_| "<set>"))
+            .finish()
     }
 }
 
@@ -78,9 +81,15 @@ impl Remote {
         let found: Vec<SocketAddr> = if let Ok(ip) = host.parse::<IpAddr>() {
             vec![SocketAddr::new(ip, port)]
         } else {
-            match tokio::time::timeout(self.timeout, tokio::net::lookup_host((host.as_str(), port))).await {
+            match tokio::time::timeout(self.timeout, tokio::net::lookup_host((host.as_str(), port)))
+                .await
+            {
                 Ok(Ok(found)) => found.collect(),
-                Ok(Err(error)) => return Err(Unreached::NotAllowed(format!("the host {host} did not resolve ({error})"))),
+                Ok(Err(error)) => {
+                    return Err(Unreached::NotAllowed(format!(
+                        "the host {host} did not resolve ({error})"
+                    )));
+                }
                 Err(_) => return Err(Unreached::Timeout),
             }
         };
@@ -101,7 +110,9 @@ impl Remote {
             // Connect to the addresses that were judged, not to whatever the name says a moment later.
             builder = builder.resolve_to_addrs(&host, &addresses);
         }
-        builder.build().map_err(|error| Unreached::Other(error.to_string()))
+        builder
+            .build()
+            .map_err(|error| Unreached::Other(error.to_string()))
     }
 
     fn auth(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -118,9 +129,22 @@ impl Remote {
     }
 
     /// `POST url` with a JSON body, waiting up to `timeout`.
-    pub async fn post_json(&self, url: &str, body: &serde_json::Value, timeout: Duration) -> Result<Answer, Unreached> {
+    pub async fn post_json(
+        &self,
+        url: &str,
+        body: &serde_json::Value,
+        timeout: Duration,
+    ) -> Result<Answer, Unreached> {
         let client = self.client(timeout).await?;
-        self.send(self.auth(client.post(url).header(CONTENT_TYPE, "application/json").body(body.to_string()))).await
+        self.send(
+            self.auth(
+                client
+                    .post(url)
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(body.to_string()),
+            ),
+        )
+        .await
     }
 
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<Answer, Unreached> {
@@ -143,7 +167,12 @@ impl Remote {
                 Err(error) => return Err(classify(error)),
             }
         }
-        Ok(Answer { status, body, truncated, millis: started.elapsed().as_millis() })
+        Ok(Answer {
+            status,
+            body,
+            truncated,
+            millis: started.elapsed().as_millis(),
+        })
     }
 }
 

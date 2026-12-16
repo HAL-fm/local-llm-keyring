@@ -3,7 +3,10 @@
 use std::sync::Arc;
 
 use diverge_sdk::container_proxy::inside::Client;
-use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+};
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use schemars::JsonSchema;
@@ -32,7 +35,12 @@ impl Server {
     /// A server on a store of the caller's: for tests.
     #[cfg(test)]
     pub fn with_store(store: Store) -> Server {
-        Server { state: Arc::new(State { client: Client::default(), store }) }
+        Server {
+            state: Arc::new(State {
+                client: Client::default(),
+                store,
+            }),
+        }
     }
 
     /// The state, which the API's routes share with the tools.
@@ -46,7 +54,10 @@ const INSTRUCTIONS: &str = "The keyring holds the connection to one local OpenAI
 and `list_runs` shows what agents reported. No tool returns the API key.";
 
 fn tool<P: JsonSchema>(name: &'static str, description: &'static str) -> Tool {
-    let schema = serde_json::to_value(schemars::schema_for!(P)).ok().and_then(|value| value.as_object().cloned()).unwrap_or_default();
+    let schema = serde_json::to_value(schemars::schema_for!(P))
+        .ok()
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
     Tool::new(name, description, Arc::new(schema))
 }
 
@@ -63,42 +74,73 @@ pub fn all() -> Vec<Tool> {
     ]
 }
 
-fn parameters<P: serde::de::DeserializeOwned>(request: CallToolRequestParams) -> Result<P, Failure> {
-    serde_json::from_value(Value::Object(request.arguments.unwrap_or_default())).map_err(|error| Failure::Parameters(error.to_string()))
+fn parameters<P: serde::de::DeserializeOwned>(
+    request: CallToolRequestParams,
+) -> Result<P, Failure> {
+    serde_json::from_value(Value::Object(request.arguments.unwrap_or_default()))
+        .map_err(|error| Failure::Parameters(error.to_string()))
 }
 
 /// The call, by the tool's name, to its answer.
 async fn call(state: &State, request: CallToolRequestParams) -> Result<Value, Failure> {
     let name = request.name.to_string();
     match name.as_str() {
-        tools::GET_CONNECTION => tools::structured(tools::get_connection(state, parameters(request)?).await?),
-        tools::HEALTH_CHECK => tools::structured(tools::health_check(state, parameters(request)?).await?),
-        tools::LIST_MODELS => tools::structured(tools::list_models(state, parameters(request)?).await?),
-        tools::CHAT_COMPLETION => tools::structured(tools::chat_completion(state, parameters(request)?).await?),
-        tools::SET_API_KEY => tools::structured(tools::set_api_key(state, parameters(request)?).await?),
-        tools::CLEAR_API_KEY => tools::structured(tools::clear_api_key(state, parameters(request)?).await?),
+        tools::GET_CONNECTION => {
+            tools::structured(tools::get_connection(state, parameters(request)?).await?)
+        }
+        tools::HEALTH_CHECK => {
+            tools::structured(tools::health_check(state, parameters(request)?).await?)
+        }
+        tools::LIST_MODELS => {
+            tools::structured(tools::list_models(state, parameters(request)?).await?)
+        }
+        tools::CHAT_COMPLETION => {
+            tools::structured(tools::chat_completion(state, parameters(request)?).await?)
+        }
+        tools::SET_API_KEY => {
+            tools::structured(tools::set_api_key(state, parameters(request)?).await?)
+        }
+        tools::CLEAR_API_KEY => {
+            tools::structured(tools::clear_api_key(state, parameters(request)?).await?)
+        }
         tools::LIST_RUNS => tools::structured(tools::list_runs(state, parameters(request)?).await?),
-        other => Err(Failure::Parameters(format!("the keyring has no tool named {other}"))),
+        other => Err(Failure::Parameters(format!(
+            "the keyring has no tool named {other}"
+        ))),
     }
 }
 
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("local-llm-keyring", env!("CARGO_PKG_VERSION")))
+            .with_server_info(Implementation::new(
+                "local-llm-keyring",
+                env!("CARGO_PKG_VERSION"),
+            ))
             .with_instructions(INSTRUCTIONS)
     }
 
-    async fn list_tools(&self, _request: Option<PaginatedRequestParams>, _context: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
         Ok(ListToolsResult::with_all_items(all()))
     }
 
     /// One of the keyring's tools, by name. The call runs on a task of its own, and is waited for,
     /// so a request dropped part way does not leave a write half made. The call's own failure is
     /// its error result, for the caller to read; it never carries the API key.
-    async fn call_tool(&self, request: CallToolRequestParams, _context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
         if !all().iter().any(|tool| tool.name == request.name) {
-            return Err(ErrorData::invalid_params(format!("the keyring has no tool named {}", request.name), None));
+            return Err(ErrorData::invalid_params(
+                format!("the keyring has no tool named {}", request.name),
+                None,
+            ));
         }
         let state = Arc::clone(&self.state);
         let outcome = match tokio::spawn(async move { call(&state, request).await }).await {

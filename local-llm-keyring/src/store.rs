@@ -39,7 +39,8 @@ const FORGET_KEYS_BEFORE: &str = "delete from llk_keys where id < $1";
 const FORGET_KEYS: &str = "delete from llk_keys";
 const KEY: &str = "select id, api_key from llk_keys order by id desc limit 1";
 const ADD_RUN: &str = "insert into llk_runs (model, status) values ($1, $2) returning \"index\"";
-const TRIM_RUNS: &str = "delete from llk_runs where \"index\" <= (select max(\"index\") from llk_runs) - $1";
+const TRIM_RUNS: &str =
+    "delete from llk_runs where \"index\" <= (select max(\"index\") from llk_runs) - $1";
 const RUNS: &str = "select \"index\", to_char(at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), model, status from llk_runs \
     where ($1::bigint is null or \"index\" < $1) order by \"index\" desc limit $2";
 
@@ -74,7 +75,10 @@ impl Store {
     /// A store on a Postgres named by URL, for tests.
     #[allow(dead_code)]
     pub fn on(url: String) -> Store {
-        Store { pool: OnceCell::new(), url: Some(url) }
+        Store {
+            pool: OnceCell::new(),
+            url: Some(url),
+        }
     }
 
     async fn pool(&self, client: &Client) -> Result<&PgPool, Failure> {
@@ -84,7 +88,10 @@ impl Store {
                     Some(url) => url.clone(),
                     None => client.postgres_url(Scope::Template),
                 };
-                let pool = PgPoolOptions::new().max_connections(4).connect(&url).await?;
+                let pool = PgPoolOptions::new()
+                    .max_connections(4)
+                    .connect(&url)
+                    .await?;
                 for statement in STATEMENTS {
                     sqlx::query(statement).execute(&pool).await?;
                 }
@@ -96,35 +103,73 @@ impl Store {
     /// Set the API key, in place of any there was: a new row, and the rows before it deleted, in one transaction.
     pub async fn set_key(&self, client: &Client, api_key: &str) -> Result<(), Failure> {
         let mut transaction = self.pool(client).await?.begin().await?;
-        let (id,): (i64,) = sqlx::query_as(SET_KEY).bind(api_key).fetch_one(&mut *transaction).await?;
-        sqlx::query(FORGET_KEYS_BEFORE).bind(id).execute(&mut *transaction).await?;
+        let (id,): (i64,) = sqlx::query_as(SET_KEY)
+            .bind(api_key)
+            .fetch_one(&mut *transaction)
+            .await?;
+        sqlx::query(FORGET_KEYS_BEFORE)
+            .bind(id)
+            .execute(&mut *transaction)
+            .await?;
         transaction.commit().await?;
         Ok(())
     }
 
     /// Forget the API key. Whether there was one.
     pub async fn clear_key(&self, client: &Client) -> Result<bool, Failure> {
-        Ok(sqlx::query(FORGET_KEYS).execute(self.pool(client).await?).await?.rows_affected() > 0)
+        Ok(sqlx::query(FORGET_KEYS)
+            .execute(self.pool(client).await?)
+            .await?
+            .rows_affected()
+            > 0)
     }
 
     /// The API key that is set, where one is.
     pub async fn key(&self, client: &Client) -> Result<Option<Key>, Failure> {
-        let row: Option<(i64, String)> = sqlx::query_as(KEY).fetch_optional(self.pool(client).await?).await?;
+        let row: Option<(i64, String)> = sqlx::query_as(KEY)
+            .fetch_optional(self.pool(client).await?)
+            .await?;
         Ok(row.map(|(id, secret)| Key { id, secret }))
     }
 
     /// Record a run.
-    pub async fn add_run(&self, client: &Client, model: Option<&str>, status: &str) -> Result<(), Failure> {
+    pub async fn add_run(
+        &self,
+        client: &Client,
+        model: Option<&str>,
+        status: &str,
+    ) -> Result<(), Failure> {
         let pool = self.pool(client).await?;
-        let _: (i64,) = sqlx::query_as(ADD_RUN).bind(model).bind(status).fetch_one(pool).await?;
+        let _: (i64,) = sqlx::query_as(ADD_RUN)
+            .bind(model)
+            .bind(status)
+            .fetch_one(pool)
+            .await?;
         sqlx::query(TRIM_RUNS).bind(KEEP_RUNS).execute(pool).await?;
         Ok(())
     }
 
     /// Runs, newest first, older than `before` where one is given.
-    pub async fn runs(&self, client: &Client, before: Option<i64>, limit: i64) -> Result<Vec<Run>, Failure> {
-        let rows: Vec<(i64, String, Option<String>, String)> = sqlx::query_as(RUNS).bind(before).bind(limit).fetch_all(self.pool(client).await?).await?;
-        Ok(rows.into_iter().map(|(index, at, model, status)| Run { index, at, model, status }).collect())
+    pub async fn runs(
+        &self,
+        client: &Client,
+        before: Option<i64>,
+        limit: i64,
+    ) -> Result<Vec<Run>, Failure> {
+        let rows: Vec<(i64, String, Option<String>, String)> = sqlx::query_as(RUNS)
+            .bind(before)
+            .bind(limit)
+            .fetch_all(self.pool(client).await?)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(index, at, model, status)| Run {
+                index,
+                at,
+                model,
+                status,
+            })
+            .collect())
     }
 }
 

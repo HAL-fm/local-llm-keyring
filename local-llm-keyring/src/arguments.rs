@@ -113,19 +113,27 @@ impl Arguments {
     /// error is for a person to read as a start error: it names the member and never a secret.
     pub fn validate(&self) -> Result<(), String> {
         if let Some(name) = &self.name {
-            let fine = !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+            let fine = !name.is_empty()
+                && name.len() <= 64
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
             if !fine {
-                return Err("`name` is 1 to 64 characters: letters, digits, `.`, `_` and `-`".to_owned());
+                return Err(
+                    "`name` is 1 to 64 characters: letters, digits, `.`, `_` and `-`".to_owned(),
+                );
             }
         }
         if !(1..=300).contains(&self.timeout_seconds) {
             return Err("`timeout_seconds` is at least 1 and at most 300".to_owned());
         }
         if let Some(model) = &self.default_model
-            && (model.trim().is_empty() || model.len() > 256) {
-                return Err("`default_model` is not empty, and at most 256 characters".to_owned());
-            }
-        crate::endpoint::Endpoint::parse(&self.base_url).map_err(|why| format!("`base_url` {why}"))?;
+            && (model.trim().is_empty() || model.len() > 256)
+        {
+            return Err("`default_model` is not empty, and at most 256 characters".to_owned());
+        }
+        crate::endpoint::Endpoint::parse(&self.base_url)
+            .map_err(|why| format!("`base_url` {why}"))?;
         Ok(())
     }
 }
@@ -146,7 +154,15 @@ mod tests {
         assert!(minimal.allow_private_urls);
         assert_eq!(minimal.timeout_seconds, 10);
         assert_eq!(minimal.label(), "default");
-        for kind in ["auto", "litellm", "vllm", "llama.cpp", "ollama", "lmstudio", "openai-compatible"] {
+        for kind in [
+            "auto",
+            "litellm",
+            "vllm",
+            "llama.cpp",
+            "ollama",
+            "lmstudio",
+            "openai-compatible",
+        ] {
             let full = parse(json!({"base_url": "http://host.containers.internal:4000/v1", "backend_type": kind, "default_model": "m", "name": "room-1", "allow_private_urls": false, "timeout_seconds": 30})).unwrap();
             assert_eq!(full.backend_type.as_str(), kind);
         }
@@ -159,15 +175,33 @@ mod tests {
             (json!({"base_url": ""}), "base_url"),
             (json!({"base_url": "localhost:4000"}), "base_url"),
             (json!({"base_url": "http://u:p@localhost/v1"}), "base_url"),
-            (json!({"base_url": "http://localhost/v1", "backend_type": "tgi"}), "unknown variant `tgi`"),
-            (json!({"base_url": "http://localhost/v1", "timeout_seconds": 301}), "timeout_seconds"),
-            (json!({"base_url": "http://localhost/v1", "name": "has space"}), "name"),
-            (json!({"base_url": "http://localhost/v1", "default_model": "  "}), "default_model"),
-            (json!({"base_url": "http://localhost/v1", "api_key": "sk-secret-value"}), "api_key"),
+            (
+                json!({"base_url": "http://localhost/v1", "backend_type": "tgi"}),
+                "unknown variant `tgi`",
+            ),
+            (
+                json!({"base_url": "http://localhost/v1", "timeout_seconds": 301}),
+                "timeout_seconds",
+            ),
+            (
+                json!({"base_url": "http://localhost/v1", "name": "has space"}),
+                "name",
+            ),
+            (
+                json!({"base_url": "http://localhost/v1", "default_model": "  "}),
+                "default_model",
+            ),
+            (
+                json!({"base_url": "http://localhost/v1", "api_key": "sk-secret-value"}),
+                "api_key",
+            ),
         ] {
             let why = parse(bad.clone()).unwrap_err();
             assert!(why.contains(member), "{bad}: {why}");
-            assert!(!why.contains("sk-secret-value"), "an error must never echo a secret: {why}");
+            assert!(
+                !why.contains("sk-secret-value"),
+                "an error must never echo a secret: {why}"
+            );
         }
     }
 
@@ -178,18 +212,39 @@ mod tests {
         let mut lines = document.lines();
         assert_eq!(lines.next(), Some("---"), "the first line is exactly ---");
         let front: Vec<&str> = lines.by_ref().take_while(|l| *l != "---").collect();
-        let front: Value = serde_json::from_str(&front.join("\n")).expect("the frontmatter is one JSON object");
+        let front: Value =
+            serde_json::from_str(&front.join("\n")).expect("the frontmatter is one JSON object");
         let generated = serde_json::to_value(schemars::schema_for!(Arguments)).unwrap();
-        assert_eq!(front["schema"], generated, "run `python3 scripts/gen_diverge_md.py` after changing the arguments");
+        assert_eq!(
+            front["schema"], generated,
+            "run `python3 scripts/gen_diverge_md.py` after changing the arguments"
+        );
         let object = front.as_object().unwrap();
         let mut members: Vec<&str> = object.keys().map(String::as_str).collect();
         members.sort_unstable();
-        assert_eq!(members, ["api", "description", "disk", "memory", "mode", "name", "schema", "scope", "type"]);
+        assert_eq!(
+            members,
+            [
+                "api",
+                "description",
+                "disk",
+                "memory",
+                "mode",
+                "name",
+                "schema",
+                "scope",
+                "type"
+            ]
+        );
         assert_eq!(front["type"], "tool");
         assert_eq!(front["scope"], "template");
         assert_eq!(front["mode"], "lazy");
         let description = front["description"].as_str().unwrap();
-        assert!((1..=132).contains(&description.chars().count()) && description == description.trim() && !description.chars().any(char::is_control));
+        assert!(
+            (1..=132).contains(&description.chars().count())
+                && description == description.trim()
+                && !description.chars().any(char::is_control)
+        );
         assert!(front["memory"].is_u64() && front["disk"].is_u64());
         // The image's name is its crate's and its registry repository's.
         assert_eq!(front["name"], env!("CARGO_PKG_NAME"));

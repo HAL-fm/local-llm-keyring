@@ -22,7 +22,9 @@ impl Endpoint {
         if text.is_empty() {
             return Err("is required, and is not empty".to_owned());
         }
-        let mut url = Url::parse(text).map_err(|error| format!("is not a URL ({error}); write it like http://localhost:4000/v1"))?;
+        let mut url = Url::parse(text).map_err(|error| {
+            format!("is not a URL ({error}); write it like http://localhost:4000/v1")
+        })?;
         if !matches!(url.scheme(), "http" | "https") {
             return Err("must start with http:// or https://".to_owned());
         }
@@ -30,7 +32,10 @@ impl Endpoint {
             return Err("has no host".to_owned());
         };
         if !url.username().is_empty() || url.password().is_some() {
-            return Err("must not carry a user name or password: the API key is set with `set_api_key`".to_owned());
+            return Err(
+                "must not carry a user name or password: the API key is set with `set_api_key`"
+                    .to_owned(),
+            );
         }
         if url.query().is_some() || url.fragment().is_some() {
             return Err("must not have a query or a fragment".to_owned());
@@ -69,12 +74,21 @@ impl Endpoint {
 
     /// `{root}/{tail}`.
     pub fn at_root(&self, tail: &str) -> String {
-        if tail.is_empty() { format!("{}/", self.root_str()) } else { format!("{}/{}", self.root_str(), tail) }
+        if tail.is_empty() {
+            format!("{}/", self.root_str())
+        } else {
+            format!("{}/{}", self.root_str(), tail)
+        }
     }
 
     /// The host as written, for the host/port to resolve.
     pub fn host(&self) -> String {
-        self.base.host_str().unwrap_or_default().trim_start_matches('[').trim_end_matches(']').to_owned()
+        self.base
+            .host_str()
+            .unwrap_or_default()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_owned()
     }
 
     /// The port, explicit or the scheme's.
@@ -85,7 +99,11 @@ impl Endpoint {
     /// Whether the host is spelled as a loopback address, which, inside a container, is the container.
     pub fn is_loopback_host(&self) -> bool {
         let host = self.host();
-        host.eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false)
+        host.eq_ignore_ascii_case("localhost")
+            || host
+                .parse::<IpAddr>()
+                .map(|ip| ip.is_loopback())
+                .unwrap_or(false)
     }
 }
 
@@ -154,7 +172,10 @@ pub fn judge(addresses: &[SocketAddr], allow_private: bool) -> Result<(), String
     for address in addresses {
         always_refused(address.ip()).map_err(|why| format!("the host {why}"))?;
         if !allow_private && private_range(address.ip()) {
-            return Err(format!("the host points at a loopback or private-network address ({}), and `allow_private_urls` is false", address.ip()));
+            return Err(format!(
+                "the host points at a loopback or private-network address ({}), and `allow_private_urls` is false",
+                address.ip()
+            ));
         }
     }
     Ok(())
@@ -175,17 +196,50 @@ pub struct Probe {
 
 /// The probes for a backend, in order. `Auto` has none: it is resolved by detection first.
 pub fn plan(backend: BackendType) -> Vec<Probe> {
-    let models = Probe { name: "models", under_root: false, path: "models", required: true };
+    let models = Probe {
+        name: "models",
+        under_root: false,
+        path: "models",
+        required: true,
+    };
     match backend {
         BackendType::Litellm => vec![
-            Probe { name: "liveliness", under_root: true, path: "health/liveliness", required: true },
-            Probe { name: "readiness", under_root: true, path: "health/readiness", required: false },
+            Probe {
+                name: "liveliness",
+                under_root: true,
+                path: "health/liveliness",
+                required: true,
+            },
+            Probe {
+                name: "readiness",
+                under_root: true,
+                path: "health/readiness",
+                required: false,
+            },
             models,
         ],
-        BackendType::Vllm | BackendType::LlamaCpp => vec![Probe { name: "health", under_root: true, path: "health", required: true }, models],
+        BackendType::Vllm | BackendType::LlamaCpp => vec![
+            Probe {
+                name: "health",
+                under_root: true,
+                path: "health",
+                required: true,
+            },
+            models,
+        ],
         BackendType::Ollama => vec![
-            Probe { name: "root", under_root: true, path: "", required: false },
-            Probe { name: "version", under_root: true, path: "api/version", required: false },
+            Probe {
+                name: "root",
+                under_root: true,
+                path: "",
+                required: false,
+            },
+            Probe {
+                name: "version",
+                under_root: true,
+                path: "api/version",
+                required: false,
+            },
             models,
         ],
         BackendType::Lmstudio | BackendType::OpenaiCompatible | BackendType::Auto => vec![models],
@@ -193,7 +247,11 @@ pub fn plan(backend: BackendType) -> Vec<Probe> {
 }
 
 /// Which backend an answer shows, from the first probe of detection that told.
-pub fn detect(liveliness: Option<(u16, &str)>, health: Option<(u16, &str)>, root: Option<(u16, &str)>) -> Option<BackendType> {
+pub fn detect(
+    liveliness: Option<(u16, &str)>,
+    health: Option<(u16, &str)>,
+    root: Option<(u16, &str)>,
+) -> Option<BackendType> {
     if let Some((200, body)) = liveliness {
         // LiteLLM answers "I'm alive!" (as a JSON string).
         if body.to_ascii_lowercase().contains("alive") {
@@ -211,9 +269,10 @@ pub fn detect(liveliness: Option<(u16, &str)>, health: Option<(u16, &str)>, root
         }
     }
     if let Some((200, body)) = root
-        && body.contains("Ollama is running") {
-            return Some(BackendType::Ollama);
-        }
+        && body.contains("Ollama is running")
+    {
+        return Some(BackendType::Ollama);
+    }
     None
 }
 
@@ -224,11 +283,31 @@ mod tests {
     #[test]
     fn parses_the_documented_examples() {
         for (given, base, root) in [
-            ("http://localhost:4000/v1", "http://localhost:4000/v1", "http://localhost:4000"),
-            ("http://localhost:8000/v1/", "http://localhost:8000/v1", "http://localhost:8000"),
-            ("http://127.0.0.1:11434/v1", "http://127.0.0.1:11434/v1", "http://127.0.0.1:11434"),
-            ("https://llm.example.net/api/v1", "https://llm.example.net/api/v1", "https://llm.example.net/api"),
-            ("http://[::1]:8080", "http://[::1]:8080", "http://[::1]:8080"),
+            (
+                "http://localhost:4000/v1",
+                "http://localhost:4000/v1",
+                "http://localhost:4000",
+            ),
+            (
+                "http://localhost:8000/v1/",
+                "http://localhost:8000/v1",
+                "http://localhost:8000",
+            ),
+            (
+                "http://127.0.0.1:11434/v1",
+                "http://127.0.0.1:11434/v1",
+                "http://127.0.0.1:11434",
+            ),
+            (
+                "https://llm.example.net/api/v1",
+                "https://llm.example.net/api/v1",
+                "https://llm.example.net/api",
+            ),
+            (
+                "http://[::1]:8080",
+                "http://[::1]:8080",
+                "http://[::1]:8080",
+            ),
         ] {
             let endpoint = Endpoint::parse(given).unwrap_or_else(|why| panic!("{given}: {why}"));
             assert_eq!(endpoint.base_str(), base, "{given}");
@@ -238,21 +317,42 @@ mod tests {
 
     #[test]
     fn refuses_what_is_not_an_http_url() {
-        for bad in ["", "   ", "localhost:4000", "ftp://host/v1", "file:///etc/passwd", "http://", "http://user:pw@host/v1", "http://host/v1?x=1", "http://host/v1#f"] {
+        for bad in [
+            "",
+            "   ",
+            "localhost:4000",
+            "ftp://host/v1",
+            "file:///etc/passwd",
+            "http://",
+            "http://user:pw@host/v1",
+            "http://host/v1?x=1",
+            "http://host/v1#f",
+        ] {
             assert!(Endpoint::parse(bad).is_err(), "{bad:?} should be refused");
         }
     }
 
     #[test]
     fn refuses_metadata_and_unspecified_literals_always() {
-        for bad in ["http://169.254.169.254/v1", "http://0.0.0.0:4000/v1", "http://[fe80::1]/v1", "http://[::ffff:169.254.169.254]/v1", "http://224.0.0.1/v1"] {
+        for bad in [
+            "http://169.254.169.254/v1",
+            "http://0.0.0.0:4000/v1",
+            "http://[fe80::1]/v1",
+            "http://[::ffff:169.254.169.254]/v1",
+            "http://224.0.0.1/v1",
+        ] {
             assert!(Endpoint::parse(bad).is_err(), "{bad} should be refused");
         }
     }
 
     #[test]
     fn keeps_private_literals_for_the_runtime_policy() {
-        for ok in ["http://10.1.2.3:4000/v1", "http://192.168.1.20:8000/v1", "http://172.16.0.5/v1", "http://127.0.0.1:4000/v1"] {
+        for ok in [
+            "http://10.1.2.3:4000/v1",
+            "http://192.168.1.20:8000/v1",
+            "http://172.16.0.5/v1",
+            "http://127.0.0.1:4000/v1",
+        ] {
             assert!(Endpoint::parse(ok).is_ok(), "{ok}");
         }
         assert!(private_range("10.1.2.3".parse().unwrap()));
@@ -281,7 +381,10 @@ mod tests {
     #[test]
     fn urls_for_probes() {
         let endpoint = Endpoint::parse("http://localhost:4000/v1").unwrap();
-        assert_eq!(endpoint.at_root("health/liveliness"), "http://localhost:4000/health/liveliness");
+        assert_eq!(
+            endpoint.at_root("health/liveliness"),
+            "http://localhost:4000/health/liveliness"
+        );
         assert_eq!(endpoint.at_root(""), "http://localhost:4000/");
         assert_eq!(endpoint.api("models"), "http://localhost:4000/v1/models");
         assert!(endpoint.is_loopback_host());
@@ -289,7 +392,10 @@ mod tests {
         let lan = Endpoint::parse("http://host.containers.internal:4000").unwrap();
         assert!(!lan.is_loopback_host());
         assert!(!lan.ends_in_v1());
-        assert_eq!(lan.api("models"), "http://host.containers.internal:4000/models");
+        assert_eq!(
+            lan.api("models"),
+            "http://host.containers.internal:4000/models"
+        );
     }
 
     #[test]
@@ -297,7 +403,11 @@ mod tests {
         let litellm: Vec<_> = plan(BackendType::Litellm).iter().map(|p| p.path).collect();
         assert_eq!(litellm, ["health/liveliness", "health/readiness", "models"]);
         // LiteLLM's deep `/health` calls every configured model: it is never probed.
-        assert!(!plan(BackendType::Litellm).iter().any(|p| p.path == "health"));
+        assert!(
+            !plan(BackendType::Litellm)
+                .iter()
+                .any(|p| p.path == "health")
+        );
         assert_eq!(plan(BackendType::Vllm)[0].path, "health");
         assert_eq!(plan(BackendType::LlamaCpp)[0].path, "health");
         assert_eq!(plan(BackendType::Ollama)[1].path, "api/version");
@@ -306,11 +416,30 @@ mod tests {
 
     #[test]
     fn detects_backends_from_their_answers() {
-        assert_eq!(detect(Some((200, "\"I'm alive!\"")), None, None), Some(BackendType::Litellm));
-        assert_eq!(detect(Some((404, "")), Some((200, "{\"status\":\"ok\"}")), None), Some(BackendType::LlamaCpp));
-        assert_eq!(detect(Some((404, "")), Some((200, "")), None), Some(BackendType::Vllm));
-        assert_eq!(detect(Some((404, "")), Some((404, "")), Some((200, "Ollama is running"))), Some(BackendType::Ollama));
-        assert_eq!(detect(Some((404, "")), Some((404, "")), Some((200, "<html>"))), None);
+        assert_eq!(
+            detect(Some((200, "\"I'm alive!\"")), None, None),
+            Some(BackendType::Litellm)
+        );
+        assert_eq!(
+            detect(Some((404, "")), Some((200, "{\"status\":\"ok\"}")), None),
+            Some(BackendType::LlamaCpp)
+        );
+        assert_eq!(
+            detect(Some((404, "")), Some((200, "")), None),
+            Some(BackendType::Vllm)
+        );
+        assert_eq!(
+            detect(
+                Some((404, "")),
+                Some((404, "")),
+                Some((200, "Ollama is running"))
+            ),
+            Some(BackendType::Ollama)
+        );
+        assert_eq!(
+            detect(Some((404, "")), Some((404, "")), Some((200, "<html>"))),
+            None
+        );
         assert_eq!(detect(None, None, None), None);
     }
 }

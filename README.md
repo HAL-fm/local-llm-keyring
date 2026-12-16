@@ -1,5 +1,7 @@
 # local-llm-keyring
 
+[![ci](https://github.com/josephgarrigan/local-llm-keyring/actions/workflows/ci.yml/badge.svg)](https://github.com/josephgarrigan/local-llm-keyring/actions/workflows/ci.yml)
+
 A [Diverge](https://diverge.network) tool image that holds the **connection to one local OpenAI-compatible
 model server** and lets agents test and use it: a **LiteLLM proxy**, **vLLM**, **llama.cpp** (`llama-server`),
 **Ollama**, **LM Studio**, or anything that serves `/v1/models` and `/v1/chat/completions`.
@@ -24,6 +26,40 @@ which hands the credential to an agent's *program* only through a daemon-atteste
 
 API for an agent's program (`dependency-tools api`, caller read from the daemon's stamp): `POST /api/connection`
 (agents only; includes the key), `POST /api/status` (agent or client; no key), `POST /api/reports`.
+
+## Status, and what has been verified
+
+Early (0.1.0), and exercised end to end against **one** Diverge install. That is evidence, not a
+promise beyond it.
+
+Verified on Diverge 1.0.5 (`diverge-sdk` 1.0.5), image published as
+`ghcr.io/hal-fm/local-llm-keyring`, against Ollama 0.40.22 serving `gpt-oss:20b` on a LAN host:
+
+| Path | Observed |
+|---|---|
+| `health_check` | `reachable: true`, `ready: true`; `root`, `version` and `models` all `200`, from inside the tool container |
+| `list_models` | `gpt-oss:20b` |
+| `chat_completion` | a real completion from the GPU (89 completion tokens, `finish: stop`) |
+| `set_api_key` | stored; answers `{}` — the key is never echoed |
+| `get_connection` after set | `api_key_set: true`, `api_key_ending: "abcd"` — the last four only |
+| `clear_api_key` | `{"was_set": true}`, then `api_key_set: false` |
+| called by an agent | a Diverge agent called `chat_completion` and answered with the model's reply |
+
+Not yet observed, and worth knowing before relying on it:
+
+- **`POST /api/connection` from a real agent's program** — the daemon-attested handoff that keeps the
+  key out of the model's context. Every path above was driven through Diverge, but this one was not.
+- A keyed backend end to end: a LiteLLM virtual key set, then rejected when wrong.
+- Backends other than Ollama (LiteLLM, vLLM, llama.cpp, LM Studio). `auto` detection is unit-tested,
+  not exercised against those servers.
+- `allow_private_urls: false` refusing a private address inside a live container.
+
+Two deployment facts learned the hard way:
+
+- A provider pulls registries **anonymously**, so the image must be public.
+- The provider needs `images` enabled and a Store before its document is readable; `images read --info`
+  otherwise fails with "the image could not be obtained to be read" even for a perfectly reachable
+  image, and `images push` with `"source":"daemon"` is what lands it.
 
 ## Arguments
 

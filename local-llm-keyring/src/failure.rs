@@ -19,7 +19,9 @@ pub enum Failure {
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Failure::Parameters(why) => write!(f, "the parameters are not what this tool takes: {why}"),
+            Failure::Parameters(why) => {
+                write!(f, "the parameters are not what this tool takes: {why}")
+            }
             Failure::Store(why) => write!(f, "the connection could not be read or written: {why}"),
             Failure::Ended(why) => write!(f, "the call ended before it answered: {why}"),
             Failure::Remote(why) => write!(f, "{why}"),

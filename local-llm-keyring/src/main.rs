@@ -16,16 +16,16 @@ mod api;
 mod arguments;
 mod endpoint;
 mod failure;
+#[cfg(test)]
+mod integration_tests;
 mod ops;
 mod register;
 mod remote;
 mod server;
 mod store;
-mod tools;
-#[cfg(test)]
-mod integration_tests;
 #[cfg(test)]
 mod testing;
+mod tools;
 
 use std::io::Write as _;
 use std::sync::Arc;
@@ -46,7 +46,10 @@ fn main() {
             std::process::exit(2);
         }
     }
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("the runtime could not be built");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("the runtime could not be built");
     runtime.block_on(serve());
 }
 
@@ -73,7 +76,11 @@ pub fn router(server: Server) -> axum::Router {
     let mut sessions = LocalSessionManager::default();
     sessions.session_config.keep_alive = None;
     sessions.session_config.init_timeout = None;
-    let mcp = StreamableHttpService::new(move || Ok(server.clone()), Arc::new(sessions), StreamableHttpServerConfig::default());
+    let mcp = StreamableHttpService::new(
+        move || Ok(server.clone()),
+        Arc::new(sessions),
+        StreamableHttpServerConfig::default(),
+    );
     axum::Router::new()
         .route("/register", axum::routing::post(register::register))
         .route(api::CONNECTION, axum::routing::post(api::connection))
@@ -85,6 +92,11 @@ pub fn router(server: Server) -> axum::Router {
 
 async fn serve() {
     let app = router(Server::default());
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", diverge_sdk::container_proxy::inside::port())).await.expect("the port could not be bound");
-    axum::serve(listener, app).await.expect("the server stopped unexpectedly");
+    let listener =
+        tokio::net::TcpListener::bind(("127.0.0.1", diverge_sdk::container_proxy::inside::port()))
+            .await
+            .expect("the port could not be bound");
+    axum::serve(listener, app)
+        .await
+        .expect("the server stopped unexpectedly");
 }

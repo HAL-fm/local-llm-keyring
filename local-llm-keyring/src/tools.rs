@@ -24,7 +24,8 @@ pub const GET_CONNECTION_DESCRIPTION: &str = "Show how this keyring is connected
 the timeout, and whether an API key is set (and, for a long key, its last four characters). Never returns the API key itself.";
 pub const SET_API_KEY_DESCRIPTION: &str = "Set the API key used to reach the model server (for a LiteLLM proxy, a virtual key that starts with sk-), in place of any set before. \
 Servers that need no key (vLLM, llama.cpp, Ollama and LM Studio by default) need none set. The key is kept and is never returned by any tool.";
-pub const CLEAR_API_KEY_DESCRIPTION: &str = "Forget the API key, so requests to the model server are sent with no Authorization header.";
+pub const CLEAR_API_KEY_DESCRIPTION: &str =
+    "Forget the API key, so requests to the model server are sent with no Authorization header.";
 pub const LIST_MODELS_DESCRIPTION: &str = "List the models the server offers, by GET {base_url}/models: each model's id, sorted. Fails with a clear reason if the \
 server is down, refuses the key, or does not answer like an OpenAI-compatible server.";
 pub const HEALTH_CHECK_DESCRIPTION: &str = "Check the model server. For LiteLLM it asks /health/liveliness and /health/readiness (never the deep /health, which calls every model); \
@@ -99,20 +100,28 @@ pub struct Connection {
 
 /// The arguments the tool was registered with, or the failure of its not being.
 pub fn registered() -> Result<&'static Arguments, Failure> {
-    crate::register::registered().ok_or_else(|| Failure::Parameters("the keyring is not registered yet".to_owned()))
+    crate::register::registered()
+        .ok_or_else(|| Failure::Parameters("the keyring is not registered yet".to_owned()))
 }
 
 /// The connection as the arguments and the store say it.
 pub async fn remote(state: &State) -> Result<Remote, Failure> {
     let arguments = registered()?;
-    let endpoint = Endpoint::parse(&arguments.base_url).map_err(|why| Failure::Parameters(format!("`base_url` {why}")))?;
+    let endpoint = Endpoint::parse(&arguments.base_url)
+        .map_err(|why| Failure::Parameters(format!("`base_url` {why}")))?;
     let key = state.store.key(&state.client).await?.map(|key| key.secret);
-    Ok(Remote { endpoint, allow_private: arguments.allow_private_urls, timeout: std::time::Duration::from_secs(arguments.timeout_seconds), api_key: key })
+    Ok(Remote {
+        endpoint,
+        allow_private: arguments.allow_private_urls,
+        timeout: std::time::Duration::from_secs(arguments.timeout_seconds),
+        api_key: key,
+    })
 }
 
 pub async fn connection(state: &State) -> Result<Connection, Failure> {
     let arguments = registered()?;
-    let endpoint = Endpoint::parse(&arguments.base_url).map_err(|why| Failure::Parameters(format!("`base_url` {why}")))?;
+    let endpoint = Endpoint::parse(&arguments.base_url)
+        .map_err(|why| Failure::Parameters(format!("`base_url` {why}")))?;
     let key = state.store.key(&state.client).await?;
     Ok(Connection {
         name: arguments.label().to_owned(),
@@ -133,10 +142,14 @@ pub async fn get_connection(state: &State, _: NoParameters) -> Result<Connection
 pub async fn set_api_key(state: &State, parameters: SetApiKey) -> Result<Done, Failure> {
     let key = parameters.api_key.trim();
     if key.is_empty() {
-        return Err(Failure::Parameters("`api_key` is empty, and a key is not".to_owned()));
+        return Err(Failure::Parameters(
+            "`api_key` is empty, and a key is not".to_owned(),
+        ));
     }
     if key.chars().any(char::is_whitespace) || key.chars().any(char::is_control) {
-        return Err(Failure::Parameters("`api_key` has whitespace or control characters in it, which no API key has".to_owned()));
+        return Err(Failure::Parameters(
+            "`api_key` has whitespace or control characters in it, which no API key has".to_owned(),
+        ));
     }
     state.store.set_key(&state.client, key).await?;
     Ok(Done {})
@@ -148,7 +161,9 @@ pub struct Cleared {
 }
 
 pub async fn clear_api_key(state: &State, _: NoParameters) -> Result<Cleared, Failure> {
-    Ok(Cleared { was_set: state.store.clear_key(&state.client).await? })
+    Ok(Cleared {
+        was_set: state.store.clear_key(&state.client).await?,
+    })
 }
 
 pub async fn list_models(state: &State, _: NoParameters) -> Result<ops::Models, Failure> {
@@ -160,14 +175,22 @@ pub async fn health_check(state: &State, _: NoParameters) -> Result<ops::Health,
     Ok(ops::health(&remote(state).await?, arguments.backend_type).await)
 }
 
-pub async fn chat_completion(state: &State, parameters: ChatCompletion) -> Result<ops::Chat, Failure> {
+pub async fn chat_completion(
+    state: &State,
+    parameters: ChatCompletion,
+) -> Result<ops::Chat, Failure> {
     let arguments = registered()?;
     if parameters.messages.is_empty() || parameters.messages.len() > 64 {
-        return Err(Failure::Parameters("`messages` has at least 1 and at most 64 messages".to_owned()));
+        return Err(Failure::Parameters(
+            "`messages` has at least 1 and at most 64 messages".to_owned(),
+        ));
     }
     for message in &parameters.messages {
         if !matches!(message.role.as_str(), "system" | "user" | "assistant") {
-            return Err(Failure::Parameters(format!("a message's `role` is system, user or assistant, not {:?}", message.role)));
+            return Err(Failure::Parameters(format!(
+                "a message's `role` is system, user or assistant, not {:?}",
+                message.role
+            )));
         }
     }
     let model = parameters
@@ -176,13 +199,23 @@ pub async fn chat_completion(state: &State, parameters: ChatCompletion) -> Resul
         .ok_or_else(|| Failure::Parameters("no `model` was given and the keyring has no default_model: name one (see list_models)".to_owned()))?;
     let max_tokens = parameters.max_tokens.unwrap_or(256);
     if !(1..=MOST_TOKENS).contains(&max_tokens) {
-        return Err(Failure::Parameters(format!("`max_tokens` is at least 1 and at most {MOST_TOKENS}")));
+        return Err(Failure::Parameters(format!(
+            "`max_tokens` is at least 1 and at most {MOST_TOKENS}"
+        )));
     }
     if let Some(t) = parameters.temperature
-        && !(0.0..=2.0).contains(&t) {
-            return Err(Failure::Parameters("`temperature` is at least 0 and at most 2".to_owned()));
-        }
-    let request = ChatRequest { model, messages: parameters.messages, max_tokens, temperature: parameters.temperature };
+        && !(0.0..=2.0).contains(&t)
+    {
+        return Err(Failure::Parameters(
+            "`temperature` is at least 0 and at most 2".to_owned(),
+        ));
+    }
+    let request = ChatRequest {
+        model,
+        messages: parameters.messages,
+        max_tokens,
+        temperature: parameters.temperature,
+    };
     ops::chat(&remote(state).await?, &request).await
 }
 
@@ -193,9 +226,20 @@ pub struct Runs {
 
 pub async fn list_runs(state: &State, parameters: ListRuns) -> Result<Runs, Failure> {
     if parameters.limit == 0 || parameters.limit > MOST_RUNS {
-        return Err(Failure::Parameters(format!("`limit` is at least 1 and at most {MOST_RUNS}")));
+        return Err(Failure::Parameters(format!(
+            "`limit` is at least 1 and at most {MOST_RUNS}"
+        )));
     }
-    Ok(Runs { runs: state.store.runs(&state.client, parameters.before_index, i64::from(parameters.limit)).await? })
+    Ok(Runs {
+        runs: state
+            .store
+            .runs(
+                &state.client,
+                parameters.before_index,
+                i64::from(parameters.limit),
+            )
+            .await?,
+    })
 }
 
 /// A tool's answer as JSON.

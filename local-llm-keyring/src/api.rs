@@ -43,20 +43,40 @@ fn refused(status: StatusCode, kind: &str, error: &str) -> Refusal {
 /// Who asks, as the daemon stamped it.
 fn caller(headers: &HeaderMap) -> Result<Caller, Refusal> {
     if crate::register::registered().is_none() {
-        return Err(refused(StatusCode::CONFLICT, "unregistered", "the keyring is not registered"));
+        return Err(refused(
+            StatusCode::CONFLICT,
+            "unregistered",
+            "the keyring is not registered",
+        ));
     }
     let stamp = headers
         .get(diverge_sdk::shared::mcp::KEY)
         .and_then(|stamp| stamp.to_str().ok())
-        .ok_or_else(|| refused(StatusCode::FORBIDDEN, "forbidden", "the request carries no stamp of the daemon's"))?;
-    serde_json::from_str::<Caller>(stamp).map_err(|_| refused(StatusCode::FORBIDDEN, "forbidden", "the daemon's stamp does not read as a caller"))
+        .ok_or_else(|| {
+            refused(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "the request carries no stamp of the daemon's",
+            )
+        })?;
+    serde_json::from_str::<Caller>(stamp).map_err(|_| {
+        refused(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "the daemon's stamp does not read as a caller",
+        )
+    })
 }
 
 /// Rule 2 and 4: an agent, or a refusal.
 fn agent(headers: &HeaderMap) -> Result<(), Refusal> {
     match caller(headers)? {
         Caller::Agent(_) => Ok(()),
-        _ => Err(refused(StatusCode::FORBIDDEN, "forbidden", "only an agent is given the connection's API key")),
+        _ => Err(refused(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "only an agent is given the connection's API key",
+        )),
     }
 }
 
@@ -64,12 +84,20 @@ fn agent(headers: &HeaderMap) -> Result<(), Refusal> {
 fn agent_or_client(headers: &HeaderMap) -> Result<(), Refusal> {
     match caller(headers)? {
         Caller::Agent(_) | Caller::Client { .. } => Ok(()),
-        _ => Err(refused(StatusCode::FORBIDDEN, "forbidden", "only an agent or a client is answered")),
+        _ => Err(refused(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "only an agent or a client is answered",
+        )),
     }
 }
 
 fn store(failure: crate::failure::Failure) -> Refusal {
-    refused(StatusCode::SERVICE_UNAVAILABLE, "store", &failure.to_string())
+    refused(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "store",
+        &failure.to_string(),
+    )
 }
 
 /// An empty body or `{}`.
@@ -78,11 +106,16 @@ fn store(failure: crate::failure::Failure) -> Refusal {
 pub struct Asked {}
 
 fn body<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Refusal> {
-    serde_json::from_value(value).map_err(|error| refused(StatusCode::BAD_REQUEST, "body", &error.to_string()))
+    serde_json::from_value(value)
+        .map_err(|error| refused(StatusCode::BAD_REQUEST, "body", &error.to_string()))
 }
 
 /// Rule 2.
-pub async fn connection(Shared(state): Shared<Arc<State>>, headers: HeaderMap, Json(asked): Json<Value>) -> Result<Json<Value>, Refusal> {
+pub async fn connection(
+    Shared(state): Shared<Arc<State>>,
+    headers: HeaderMap,
+    Json(asked): Json<Value>,
+) -> Result<Json<Value>, Refusal> {
     agent(&headers)?;
     let _: Asked = body(asked)?;
     let shown = tools::connection(&state).await.map_err(store)?;
@@ -103,7 +136,11 @@ pub async fn connection(Shared(state): Shared<Arc<State>>, headers: HeaderMap, J
 }
 
 /// Rule 3.
-pub async fn status(Shared(state): Shared<Arc<State>>, headers: HeaderMap, Json(asked): Json<Value>) -> Result<Json<Value>, Refusal> {
+pub async fn status(
+    Shared(state): Shared<Arc<State>>,
+    headers: HeaderMap,
+    Json(asked): Json<Value>,
+) -> Result<Json<Value>, Refusal> {
     agent_or_client(&headers)?;
     let _: Asked = body(asked)?;
     let shown = tools::connection(&state).await.map_err(store)?;
@@ -143,12 +180,28 @@ struct Report {
 }
 
 /// Rule 4.
-pub async fn reports(Shared(state): Shared<Arc<State>>, headers: HeaderMap, Json(report): Json<Value>) -> Result<StatusCode, Refusal> {
+pub async fn reports(
+    Shared(state): Shared<Arc<State>>,
+    headers: HeaderMap,
+    Json(report): Json<Value>,
+) -> Result<StatusCode, Refusal> {
     agent(&headers)?;
     let report: Report = body(report)?;
     if report.model.as_deref().is_some_and(|m| m.len() > 256) {
-        return Err(refused(StatusCode::BAD_REQUEST, "body", "`model` is at most 256 characters"));
+        return Err(refused(
+            StatusCode::BAD_REQUEST,
+            "body",
+            "`model` is at most 256 characters",
+        ));
     }
-    state.store.add_run(&state.client, report.model.as_deref(), report.status.stored()).await.map_err(store)?;
+    state
+        .store
+        .add_run(
+            &state.client,
+            report.model.as_deref(),
+            report.status.stored(),
+        )
+        .await
+        .map_err(store)?;
     Ok(StatusCode::NO_CONTENT)
 }
