@@ -24,6 +24,13 @@ which hands the credential to an agent's *program* only through a daemon-atteste
 | `set_api_key` / `clear_api_key` | manage the key (a LiteLLM virtual key `sk-...`, or none) |
 | `list_runs` | runs agents reported on the connection |
 
+**Setting the key.** `set_api_key` takes the key as a tool-call argument, and the daemon's tool log for
+this tool keeps every call's arguments as they were sent. So the key is in that log, readable by anyone
+with `logs` over this tool. Set it as a client (`tools connect call-tool`), not through an agent, which
+would also put it in the model's context. Do not grant `logs` over this tool to anything you would not
+give the key, and do not record this tool's log with content included (for example in diverge-ledger
+with `include_content: true`).
+
 API for an agent's program (`dependency-tools api`, caller read from the daemon's stamp): `POST /api/connection`
 (agents only; includes the key), `POST /api/status` (agent or client; no key), `POST /api/reports`.
 
@@ -32,8 +39,8 @@ API for an agent's program (`dependency-tools api`, caller read from the daemon'
 Early (0.1.0), and exercised end to end against **one** Diverge install. That is evidence, not a
 promise beyond it.
 
-Verified on Diverge 1.0.5 (`diverge-sdk` 1.0.5), image published as
-`ghcr.io/hal-fm/local-llm-keyring`, against Ollama 0.40.22 serving `gpt-oss:20b` on a LAN host:
+Verified on Diverge 1.0.5 (`diverge-sdk` 1.0.5), built from the same source and Containerfile that
+release to `registry.diverge.network/joeberg/local-llm-keyring`, against Ollama 0.40.22 serving `gpt-oss:20b`:
 
 | Path | Observed |
 |---|---|
@@ -94,6 +101,13 @@ on `127.0.0.1`. `health_check` says so when a loopback address refuses connectio
   followed; no proxy is used; answers are capped at 4 MiB.
 - Text a server returns is shown with the API key redacted. No tool returns the key.
 
+## Known limitations (planned for 0.2)
+
+- **Any declaring agent can set or clear the shared key.** The tool is of scope `template`: one container,
+  one key, for every agent that declares it with the same arguments, and every one of them is served
+  `set_api_key` and `clear_api_key`. One agent can replace the key the others use, or clear it. Planned:
+  only a client (by the caller the daemon attests) may set or clear the key.
+
 ## Develop
 
 ```bash
@@ -133,8 +147,7 @@ What a release publishes:
 One-time setup, by the owner of the registry namespace:
 
 1. Sign in at `identity.diverge.network` and set the account's username (permanent): it is the namespace.
-   **TODO(registry-namespace):** not chosen yet; put it in `release-local-llm-keyring.yml` in place of
-   `TODO-registry-namespace`.
+   The namespace is `joeberg` (set in `release-local-llm-keyring.yml`).
 2. Create the public registry repository `<namespace>/local-llm-keyring` (`"is_private":false`).
 3. Add this GitHub repository as its trusted publisher, by GitHub's numeric `owner_id` and
    `repository_id` (`gh api repos/HAL-fm/local-llm-keyring --jq '{owner_id: .owner.id, repository_id: .id}'`).
@@ -149,7 +162,7 @@ Each release:
 Templates name the image by digest, never by tag:
 
 ```json
-{"digest": "sha256:TODO", "references": [{"registry": "registry.diverge.network", "name": "TODO-registry-namespace/local-llm-keyring"}]}
+{"digest": "sha256:TODO", "references": [{"registry": "registry.diverge.network", "name": "joeberg/local-llm-keyring"}]}
 ```
 
 **TODO(image-reference):** fill in the digest and namespace after the first release, with the Diverge
