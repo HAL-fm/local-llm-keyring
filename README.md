@@ -24,6 +24,13 @@ which hands the credential to an agent's *program* only through a daemon-atteste
 | `set_api_key` / `clear_api_key` | manage the key (a LiteLLM virtual key `sk-...`, or none) |
 | `list_runs` | runs agents reported on the connection |
 
+**Setting the key.** `set_api_key` takes the key as a tool-call argument, and the daemon's tool log for
+this tool keeps every call's arguments as they were sent. So the key is in that log, readable by anyone
+with `logs` over this tool. Set it as a client (`tools connect call-tool`), not through an agent, which
+would also put it in the model's context. Do not grant `logs` over this tool to anything you would not
+give the key, and do not record this tool's log with content included (for example in diverge-ledger
+with `include_content: true`).
+
 API for an agent's program (`dependency-tools api`, caller read from the daemon's stamp): `POST /api/connection`
 (agents only; includes the key), `POST /api/status` (agent or client; no key), `POST /api/reports`.
 
@@ -32,8 +39,8 @@ API for an agent's program (`dependency-tools api`, caller read from the daemon'
 Early (0.1.0), and exercised end to end against **one** Diverge install. That is evidence, not a
 promise beyond it.
 
-Verified on Diverge 1.0.5 (`diverge-sdk` 1.0.5), image published as
-`ghcr.io/hal-fm/local-llm-keyring`, against Ollama 0.40.22 serving `gpt-oss:20b` on a LAN host:
+Verified on Diverge 1.0.5 (`diverge-sdk` 1.0.5), built from the same source and Containerfile that
+release to `registry.diverge.network/joeberg/local-llm-keyring`, against Ollama 0.40.22 serving `gpt-oss:20b`:
 
 | Path | Observed |
 |---|---|
@@ -93,6 +100,13 @@ on `127.0.0.1`. `health_check` says so when a loopback address refuses connectio
 - Hostnames are resolved once, judged, and the connection is pinned to the judged addresses. Redirects are not
   followed; no proxy is used; answers are capped at 4 MiB.
 - Text a server returns is shown with the API key redacted. No tool returns the key.
+
+## Known limitations (planned for 0.2)
+
+- **Any declaring agent can set or clear the shared key.** The tool is of scope `template`: one container,
+  one key, for every agent that declares it with the same arguments, and every one of them is served
+  `set_api_key` and `clear_api_key`. One agent can replace the key the others use, or clear it. Planned:
+  only a client (by the caller the daemon attests) may set or clear the key.
 
 ## Develop
 
