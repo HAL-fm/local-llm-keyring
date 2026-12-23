@@ -16,6 +16,7 @@ mod api;
 mod arguments;
 mod endpoint;
 mod failure;
+mod config;
 #[cfg(test)]
 mod integration_tests;
 mod ops;
