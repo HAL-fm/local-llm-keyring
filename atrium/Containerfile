@@ -1,0 +1,32 @@
+# The atrium image: the estate's face, a musl binary on Alpine.
+#
+# Same shape as the keyring's image — one build definition per tool, digest-pinned — and built from
+# the REPOSITORY ROOT (the workspace), since it is a crate of it:
+#
+#     podman build -f atrium/Containerfile .
+#
+# The workspace's other crate is copied because Cargo resolves the workspace whole, and only
+# `-p atrium` is built.
+
+FROM docker.io/library/rust:1.98.0-alpine3.24@sha256:a10e64dd139b7387337c7fbe8aca31b959b57b2fd4c8ae20a02cf1d6ea424dce AS build
+
+RUN apk add --no-cache build-base
+
+WORKDIR /build
+COPY Cargo.toml Cargo.lock ./
+COPY local-llm-keyring local-llm-keyring
+COPY atrium atrium
+RUN cargo build --release --locked -p atrium
+
+FROM docker.io/library/alpine@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
+
+# CA certificates, for the daemon connection and any https the estate names.
+RUN apk add --no-cache ca-certificates
+
+COPY --from=build /build/target/release/atrium /usr/local/bin/atrium
+
+# The image's arguments schema and description, read by the proxy.
+COPY atrium/.diverge /.diverge
+
+# The program binds the loopback, 8080 or whatever PORT names. Nothing is exposed.
+ENTRYPOINT ["/usr/local/bin/atrium"]

@@ -1,0 +1,21 @@
+[package]
+name = "atrium"
+description = "The estate's face: the inference wards and the leases out on them, as a page a person reads"
+publish = false
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "atrium"
+path = "src/main.rs"
+
+[dependencies]
+diverge-sdk = { workspace = true }
+axum = { version = "0.8.9" }
+rmcp = { version = "3.11.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+schemars = { version = "1.2.3" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }

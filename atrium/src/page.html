@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>The Atrium — HAL-fm</title>
+<style>
+  :root{
+    --bg:#080b10;--panel:#0f141b;--line:#26303d;--ink:#e6edf3;--dim:#8b949e;
+    --ok:#3fb950;--bad:#f85149;--work:#d29922;--blue:#58a6ff;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);
+    font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  header{display:flex;align-items:baseline;gap:14px;padding:14px 16px;border-bottom:1px solid var(--line)}
+  h1{margin:0;font-size:13px;letter-spacing:.22em;text-transform:uppercase;font-weight:600}
+  .sub{color:var(--dim);font-size:11px}
+  .link{margin-left:auto;font-size:11px;letter-spacing:.1em}
+  .link.on{color:var(--ok)}.link.off{color:var(--bad)}
+  main{padding:14px 16px 40px;max-width:1200px}
+  .summary{display:flex;gap:22px;flex-wrap:wrap;padding:10px 0 16px;border-bottom:1px dotted var(--line);margin-bottom:16px}
+  .summary div{display:flex;gap:7px;align-items:baseline}
+  .k{color:var(--dim);font-size:11px;letter-spacing:.1em;text-transform:uppercase}
+  .wards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+  .ward{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+  .ward .top{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:0 0 8px}
+  .dot.active{background:var(--ok);box-shadow:0 0 8px rgba(63,185,80,.6)}
+  .dot.draining{background:var(--work)}
+  .dot.idle{background:#39404a}
+  .name{font-weight:600}
+  .state{margin-left:auto;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+  .row{display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0}
+  .reason{color:var(--bad)}
+  .leases{color:var(--blue)}
+  .profiles{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px;padding-top:14px;border-top:1px dotted var(--line)}
+  .profile{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:12px}
+  .profile b{font-weight:600}
+  .profile .draining{color:var(--work)}
+  .empty{color:var(--dim);padding:26px 0;line-height:1.6}
+  .empty code{color:var(--ink)}
+</style>
+</head>
+<body>
+<header>
+  <h1>The Atrium</h1>
+  <span class="sub" id="estate">—</span>
+  <span class="link off" id="link">CONNECTING</span>
+</header>
+<main>
+  <div class="summary">
+    <div><span class="k">local</span><span id="local">—</span></div>
+    <div><span class="k">serving</span><span id="serving">—</span></div>
+    <div><span class="k">wards</span><span id="count">—</span></div>
+    <div><span class="k">leases out</span><span id="leases">—</span></div>
+    <div><span class="k">read</span><span id="read">—</span></div>
+  </div>
+  <div id="board" class="wards"></div>
+  <div id="profiles" class="profiles"></div>
+</main>
+<script>
+/* The floor comes from this tool's own program, which reads the keyring's api doors.
+   Nothing here talks to the keyring: the container does that over the daemon. */
+const el = (id) => document.getElementById(id);
+let timer = null;
+
+function setLink(state, text){
+  const link = el('link');
+  link.className = 'link ' + state;
+  link.textContent = text;
+}
+
+function render(floor){
+  const point = floor.estate;
+  if(!point){
+    el('board').innerHTML = '';
+    el('profiles').innerHTML = '';
+    ['local','serving','count','leases','read'].forEach(id => el(id).textContent = '—');
+    el('board').className = '';
+    el('board').innerHTML = `<div class="empty">No estate to read.<br><span>${escapeHtml(floor.reason || '')}</span></div>`;
+    return;
+  }
+  el('board').className = 'wards';
+  const wards = point.wards && point.wards.wards ? point.wards.wards : {};
+  const profiles = point.profiles && point.profiles.profiles ? point.profiles.profiles : {};
+  const names = Object.keys(wards).sort();
+  el('local').textContent = point.wards && point.wards.local ? 'yes' : 'no';
+  el('serving').textContent = point.wards && point.wards.active ? 'yes' : 'no';
+  el('count').textContent = names.length;
+  el('leases').textContent = names.reduce((sum, name) => sum + (wards[name].active_leases || 0), 0);
+  el('read').textContent = (floor.millis || 0) + ' ms ago';
+
+  el('board').innerHTML = names.map(name => {
+    const ward = wards[name] || {};
+    const state = ward.state || 'idle';
+    const reason = ward.reason ? `<div class="row reason">${escapeHtml(ward.reason)}</div>` : '';
+    const leases = ward.active_leases;
+    return `<div class="ward">
+      <div class="top"><span class="dot ${state}"></span><span class="name">${escapeHtml(name)}</span>
+        <span class="state">${escapeHtml(state)}</span></div>
+      <div class="row"><span class="k">profile</span><span>${escapeHtml(ward.profile || '—')}</span></div>
+      <div class="row"><span class="k">capacity</span><span>${ward.capacity ?? '—'}</span></div>
+      <div class="row"><span class="k">leases</span><span class="leases">${leases ?? '—'}</span></div>
+      ${reason}
+    </div>`;
+  }).join('');
+
+  const pnames = Object.keys(profiles).sort();
+  el('profiles').innerHTML = pnames.map(name => {
+    const p = profiles[name] || {};
+    const drain = p.draining ? ' <span class="draining">draining</span>' : '';
+    return `<span class="profile"><b>${escapeHtml(name)}</b> ${p.active_leases ?? 0}/${p.capacity ?? 0}${drain}</span>`;
+  }).join('');
+}
+
+function escapeHtml(text){
+  return String(text).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function read(){
+  try{
+    const answer = await fetch('snapshot', {cache:'no-store'});
+    if(!answer.ok) throw new Error('HTTP ' + answer.status);
+    render(await answer.json());
+    setLink('on', 'LIVE');
+  }catch(error){
+    setLink('off', 'NO FEED');
+  }
+}
+
+function watch(){
+  try{
+    const feed = new EventSource('events');
+    feed.addEventListener('floor', event => { render(JSON.parse(event.data)); setLink('on','LIVE'); });
+    feed.onerror = () => {
+      /* The page keeps working without the feed: the poll below is the fallback. */
+      setLink('off','NO FEED');
+    };
+  }catch(error){ /* no EventSource: the poll is all there is */ }
+}
+
+const estate = new URLSearchParams(location.search).get('estate');
+if(estate){ document.getElementById('estate').textContent = estate.slice(0,12) + '…'; }
+read();
+watch();
+timer = setInterval(read, 30000);
+window.addEventListener('beforeunload', () => { clearInterval(timer); });
+</script>
+</body>
+</html>
