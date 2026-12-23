@@ -14,6 +14,7 @@
 
 mod api;
 mod arguments;
+mod apothecary;
 mod endpoint;
 mod failure;
 mod config;
@@ -27,6 +28,7 @@ mod store;
 #[cfg(test)]
 mod testing;
 mod tools;
+mod wards;
 
 use std::io::Write as _;
 use std::sync::Arc;

@@ -20,7 +20,7 @@ use crate::failure::Failure;
 ///    newest [`KEEP_RUNS`] are kept.
 /// 3. **A setting is one row** of `llk_config`, named by a path and carrying a version: what a
 ///    `db:` reference resolves to, and what a check-and-set write moves on (see `config`).
-const STATEMENTS: [&str; 3] = [
+const STATEMENTS: [&str; 7] = [
     "create table if not exists llk_keys (
         id bigserial primary key,
         api_key text not null
@@ -34,6 +34,25 @@ const STATEMENTS: [&str; 3] = [
     "create table if not exists llk_config (
         path text primary key,
         version bigint not null,
+        doc jsonb not null,
+        updated timestamptz not null default now()
+    )",
+    "create table if not exists llk_profiles (
+        name text primary key,
+        capacity integer not null check (capacity >= 1),
+        draining boolean not null default false
+    )",
+    "create table if not exists llk_leases (
+        id uuid primary key default gen_random_uuid(),
+        profile text not null references llk_profiles (name) on delete cascade,
+        run_id text,
+        agent text,
+        created_at timestamptz not null default now(),
+        expires_at timestamptz not null
+    )",
+    "create index if not exists llk_leases_live on llk_leases (profile, expires_at)",
+    "create table if not exists llk_wards (
+        name text primary key,
         doc jsonb not null,
         updated timestamptz not null default now()
     )",
@@ -102,7 +121,7 @@ impl Store {
         }
     }
 
-    async fn pool(&self, client: &Client) -> Result<&PgPool, Failure> {
+    pub(crate) async fn pool(&self, client: &Client) -> Result<&PgPool, Failure> {
         self.pool
             .get_or_try_init(|| async {
                 let url = match &self.url {
