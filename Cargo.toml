@@ -3,7 +3,7 @@
 # Ollama, LM Studio, ...).
 [workspace]
 resolver = "3"
-members = ["local-llm-keyring"]
+members = ["local-llm-keyring", "atrium"]
 
 [workspace.package]
 edition = "2024"
