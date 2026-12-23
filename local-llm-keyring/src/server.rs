@@ -71,6 +71,16 @@ pub fn all() -> Vec<Tool> {
         tool::<tools::SetApiKey>(tools::SET_API_KEY, tools::SET_API_KEY_DESCRIPTION),
         tool::<tools::NoParameters>(tools::CLEAR_API_KEY, tools::CLEAR_API_KEY_DESCRIPTION),
         tool::<tools::ListRuns>(tools::LIST_RUNS, tools::LIST_RUNS_DESCRIPTION),
+        tool::<tools::NoParameters>(tools::LIST_WARDS, tools::LIST_WARDS_DESCRIPTION),
+        tool::<tools::GetWard>(tools::GET_WARD, tools::GET_WARD_DESCRIPTION),
+        tool::<tools::NoParameters>(tools::REFRESH, tools::REFRESH_DESCRIPTION),
+        tool::<tools::SetContract>(tools::SET_CONTRACT, tools::SET_CONTRACT_DESCRIPTION),
+        tool::<tools::NoParameters>(tools::PROFILES, tools::PROFILES_DESCRIPTION),
+        tool::<tools::LeaseRequest>(tools::LEASE, tools::LEASE_DESCRIPTION),
+        tool::<tools::OneLease>(tools::LEASE_GET, tools::LEASE_GET_DESCRIPTION),
+        tool::<tools::RenewRequest>(tools::RENEW, tools::RENEW_DESCRIPTION),
+        tool::<tools::OneLease>(tools::RELEASE, tools::RELEASE_DESCRIPTION),
+        tool::<tools::ChangeCapacity>(tools::SET_CAPACITY, tools::SET_CAPACITY_DESCRIPTION),
     ]
 }
 
@@ -104,6 +114,24 @@ async fn call(state: &State, request: CallToolRequestParams) -> Result<Value, Fa
             tools::structured(tools::clear_api_key(state, parameters(request)?).await?)
         }
         tools::LIST_RUNS => tools::structured(tools::list_runs(state, parameters(request)?).await?),
+        tools::LIST_WARDS => {
+            tools::structured(tools::list_wards(state, parameters(request)?).await?)
+        }
+        tools::REFRESH => tools::structured(tools::refresh(state, parameters(request)?).await?),
+        tools::GET_WARD => tools::structured(tools::get_ward(state, parameters(request)?).await?),
+        tools::SET_CONTRACT => {
+            tools::structured(tools::set_contract(state, parameters(request)?).await?)
+        }
+        tools::PROFILES => tools::structured(tools::profiles(state, parameters(request)?).await?),
+        tools::LEASE => tools::structured(tools::lease(state, parameters(request)?).await?),
+        tools::LEASE_GET => {
+            tools::structured(tools::lease_get(state, parameters(request)?).await?)
+        }
+        tools::RENEW => tools::structured(tools::renew(state, parameters(request)?).await?),
+        tools::RELEASE => tools::structured(tools::release(state, parameters(request)?).await?),
+        tools::SET_CAPACITY => {
+            tools::structured(tools::set_capacity(state, parameters(request)?).await?)
+        }
         other => Err(Failure::Parameters(format!(
             "the keyring has no tool named {other}"
         ))),

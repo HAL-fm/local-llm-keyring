@@ -2,16 +2,37 @@
 {
   "type": "tool",
   "name": "local-llm-keyring",
-  "description": "Holds the connection to a local OpenAI-compatible model server (LiteLLM, vLLM, llama.cpp, Ollama, LM Studio).",
+  "description": "Holds one local model server's connection, the estate's wards, and the leases on them.",
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Arguments",
-    "description": "The arguments the tool is made with.\n\nThe keyring holds the connection to **one** local OpenAI-compatible\nmodel server: where it is, which kind it is, and the API key to it\nwhere it needs one. It is a dependency tool, one container for\nevery agent that declares it with the same arguments, so another\nserver is another declaration (give it its own `name`).\n\nNothing secret is an argument: arguments are hashed into the\ntool's identity and are readable by whoever may read the template.\nThe API key is set with the `set_api_key` tool instead, kept in the\ntool's database, and never returned by any tool.",
+    "description": "The arguments the tool is made with.\n\nThe keyring holds the connection to **one** local OpenAI-compatible\nmodel server: where it is, which kind it is, and the API key to it\nwhere it needs one. It is a dependency tool, one container for\nevery agent that declares it with the same arguments, so another\nserver is another declaration (give it its own `name`).\n\nIt is also the estate: the wards its lanes are, and the leases on\nthem. A declaration may carry those directly (below), or name them\nwith `config`, which is the form that keeps the template's identity\nstill while the settings behind it move.\n\nNothing secret is an argument: arguments are hashed into the\ntool's identity and are readable by whoever may read the template.\nThe API key is set with the `set_api_key` tool instead, kept in the\ntool's database, and never returned by any tool.",
     "type": "object",
     "properties": {
       "base_url": {
-        "description": "The server's OpenAI-compatible base URL, as a client library takes it, usually ending in `/v1`:\n`http://localhost:4000/v1` (LiteLLM), `http://localhost:8000/v1` (vLLM),\n`http://localhost:8080/v1` (llama.cpp), `http://localhost:11434/v1` (Ollama),\n`http://localhost:1234/v1` (LM Studio). Note that `localhost` inside a tool's container is the\ncontainer itself, not the machine it runs on: see this image's document.",
-        "type": "string"
+        "description": "The server's OpenAI-compatible base URL, as a client library takes it, usually ending in `/v1`:\n`http://localhost:4000/v1` (LiteLLM), `http://localhost:8000/v1` (vLLM),\n`http://localhost:8080/v1` (llama.cpp), `http://localhost:11434/v1` (Ollama),\n`http://localhost:1234/v1` (LM Studio). Note that `localhost` inside a tool's container is the\ncontainer itself, not the machine it runs on: see this image's document. Required unless\n`config` names where the settings are; absent with `config`, the document supplies it, and\nabsent from both, this keyring has no model server to reach and says so.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null
+      },
+      "config": {
+        "description": "A reference to the settings instead of the settings themselves: `scheme:path`, as\n`db:keyring/default` (a row of this tool's own template database) or\n`file:/config/keyring.json` (an absolute path in the container, mounted read-only).\nArguments are hashed into the template's id, so a declaration by reference keeps its\nidentity while what it points at changes. Refused together with `base_url` and the rest:\ngive one form or the other.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null
+      },
+      "version": {
+        "description": "The version of `config` to read. Absent follows it: the newest is read at every start.\nA version pins it, so the tool's identity is reproducible while the slot moves on.",
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int64",
+        "default": null
       },
       "name": {
         "description": "A label for this keyring, so that two keyrings for two servers are two distinct ones.\nLetters, digits, `.`, `_` and `-`, at most 64 characters. Absent is `default`.",
@@ -47,12 +68,25 @@
         "minimum": 1,
         "maximum": 300,
         "default": 10
+      },
+      "wards": {
+        "description": "The initial ward registry, used once: when this tool's database holds no wards yet.\n`{name: {profile, local, contract, \u2026}}`, where each ward's `contract` is a\n`hospital.profile/v1` contract. After that the database is the registry and this is ignored.",
+        "default": {}
+      },
+      "profiles": {
+        "description": "The capacities to seed, used once: when this tool's database holds no profiles yet.\n`{name: {capacity, draining}}`. After that the database is the authority.",
+        "default": {}
+      },
+      "gateway": {
+        "description": "A gateway whose routes decide whether an external pool is actually served. Absent, routes\nare not checked and a reachable socket reads as ready \u2014 which is not the same thing.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null
       }
     },
     "additionalProperties": false,
-    "required": [
-      "base_url"
-    ],
     "$defs": {
       "BackendType": {
         "description": "Which kind of local model server answers at `base_url`.\n\nEvery kind speaks the OpenAI-compatible API under `base_url`. The\nkind decides only which *health* endpoints are probed. `auto`\nworks it out from what answers.",
