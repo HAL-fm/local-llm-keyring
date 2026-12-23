@@ -184,7 +184,8 @@ impl Arguments {
             }
             (None, None) => {
                 return Err(
-                    "`base_url` is required unless `config` names where the settings are".to_owned(),
+                    "`base_url` is required unless `config` names where the settings are"
+                        .to_owned(),
                 );
             }
             (None, Some(base_url)) => {
@@ -193,13 +194,20 @@ impl Arguments {
             }
         }
         if self.version.is_some() && self.config.is_none() {
-            return Err("`version` names a version of `config`, and `config` is not set".to_owned());
+            return Err(
+                "`version` names a version of `config`, and `config` is not set".to_owned(),
+            );
         }
         if !self.wards.is_object() {
             return Err("`wards` is an object of ward name to ward".to_owned());
         }
         if !self.profiles.is_object() {
-            return Err("`profiles` is an object of profile name to {capacity, draining}".to_owned());
+            return Err(
+                "`profiles` is an object of profile name to {capacity, draining}".to_owned(),
+            );
+        }
+        if let Some(gateway) = &self.gateway {
+            crate::endpoint::Endpoint::parse(gateway).map_err(|why| format!("`gateway` {why}"))?;
         }
         Ok(())
     }
@@ -216,14 +224,14 @@ impl Arguments {
             return Ok(self.clone());
         };
         let reference = crate::config::Reference::parse(reference)?;
-        let resolved =
+        let document =
             crate::config::resolve(&state.store, &state.client, &reference, self.version).await?;
-        if resolved.document.get("config").is_some() {
+        if document.get("config").is_some() {
             return Err(
                 "the document a `config` reference names may not name another `config`".to_owned(),
             );
         }
-        let arguments: Arguments = serde_json::from_value(resolved.document)
+        let arguments: Arguments = serde_json::from_value(document)
             .map_err(|error| format!("the document at `config` is not arguments: {error}"))?;
         arguments.validate()?;
         Ok(arguments)
@@ -297,8 +305,14 @@ mod tests {
                 "version",
             ),
             (json!({"config": "keyring/default"}), "scheme:path"),
-            (json!({"config": "db:keyring/default", "wards": []}), "wards"),
-            (json!({"config": "db:keyring/default", "profiles": 3}), "profiles"),
+            (
+                json!({"config": "db:keyring/default", "wards": []}),
+                "wards",
+            ),
+            (
+                json!({"config": "db:keyring/default", "profiles": 3}),
+                "profiles",
+            ),
         ] {
             let why = parse(bad.clone()).unwrap_err();
             assert!(why.contains(member), "{bad}: {why}");
@@ -359,7 +373,9 @@ mod tests {
         // them, and the program decides between the two so that a refusal names the member a
         // person set.
         assert!(front["schema"].get("required").is_none());
-        for member in ["base_url", "config", "version", "wards", "profiles", "gateway"] {
+        for member in [
+            "base_url", "config", "version", "wards", "profiles", "gateway",
+        ] {
             assert!(
                 front["schema"]["properties"].get(member).is_some(),
                 "{member}"

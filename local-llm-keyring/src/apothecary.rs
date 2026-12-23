@@ -16,7 +16,7 @@
 //! compartment. The container may stop and start; the leases survive, because the table does.
 
 use diverge_sdk::container_proxy::inside::Client;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::store::Store;
 
@@ -29,6 +29,7 @@ pub const TTL_MAX: i64 = 86_400;
 /// Every timestamp is read as text in UTC: the crate's sqlx has no chrono feature, and a board
 /// wants a string anyway.
 const SWEEP: &str = "delete from llk_leases where expires_at <= now()";
+const COUNTED: &str = "select count(*) from llk_profiles";
 
 const BOARD: &str = "select p.name, p.capacity, p.draining,
         (select count(*) from llk_leases l where l.profile = p.name and l.expires_at > now())
@@ -52,6 +53,7 @@ const RENEW: &str = "update llk_leases set expires_at = now() + make_interval(se
     where id = $1::uuid and expires_at > now()
     returning to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')";
 const RELEASE: &str = "delete from llk_leases where id = $1::uuid returning profile";
+const HOLDER: &str = "select agent from llk_leases where id = $1::uuid";
 const SET_CAPACITY: &str = "update llk_profiles set capacity = $1, draining = $2 where name = $3";
 
 /// A lease id is a uuid, and is checked before it reaches the database so a malformed one is
@@ -63,6 +65,19 @@ pub fn is_lease_id(text: &str) -> bool {
         && groups.iter().zip(wanted).all(|(group, width)| {
             group.len() == width && group.chars().all(|c| c.is_ascii_hexdigit())
         })
+}
+
+/// A capacity, refused when it is not one a profile can have: at least one, and no more than an
+/// `integer` column holds. A refusal rather than a wrap: `capacity as i32` on a value that does
+/// not fit is a silent negative capacity, which would mean "full for ever".
+fn capacity_of(value: i64) -> Result<i32, Value> {
+    if !(1..=i64::from(i32::MAX)).contains(&value) {
+        return Err(json!({
+            "refused": "capacity_out_of_range",
+            "detail": format!("capacity is 1 to {}", i32::MAX),
+        }));
+    }
+    Ok(value as i32)
 }
 
 /// A ttl, refused when it is outside what a lease may be.
@@ -91,6 +106,14 @@ pub async fn seed(store: &Store, client: &Client, profiles: &Value) -> Result<us
         .pool(client)
         .await
         .map_err(|failure| failure.to_string())?;
+    // Used once: the arguments are the capacities only while the database holds none.
+    let (existing,): (i64,) = sqlx::query_as(COUNTED)
+        .fetch_one(pool)
+        .await
+        .map_err(|error| error.to_string())?;
+    if existing > 0 {
+        return Ok(0);
+    }
     let mut seeded = 0;
     for (name, spec) in profiles {
         let capacity = spec
@@ -98,10 +121,15 @@ pub async fn seed(store: &Store, client: &Client, profiles: &Value) -> Result<us
             .and_then(Value::as_i64)
             .unwrap_or(1)
             .max(1);
-        let draining = spec.get("draining").and_then(Value::as_bool).unwrap_or(false);
+        let capacity =
+            capacity_of(capacity).map_err(|refusal| format!("profile {name}: {refusal}"))?;
+        let draining = spec
+            .get("draining")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let done = sqlx::query(SEED)
             .bind(name)
-            .bind(capacity as i32)
+            .bind(capacity)
             .bind(draining)
             .execute(pool)
             .await
@@ -121,7 +149,8 @@ pub async fn board(store: &Store, client: &Client) -> Value {
     if let Err(error) = sqlx::query(SWEEP).execute(pool).await {
         return unreachable(crate::failure::Failure::Store(error.to_string()));
     }
-    let rows: Result<Vec<(String, i32, bool, i64)>, _> = sqlx::query_as(BOARD).fetch_all(pool).await;
+    let rows: Result<Vec<(String, i32, bool, i64)>, _> =
+        sqlx::query_as(BOARD).fetch_all(pool).await;
     match rows {
         Ok(rows) => {
             let mut profiles = Map::new();
@@ -135,23 +164,6 @@ pub async fn board(store: &Store, client: &Client) -> Value {
         }
         Err(error) => unreachable(crate::failure::Failure::Store(error.to_string())),
     }
-}
-
-/// The live capacity of one profile, for the board that reads leases.
-pub async fn live(store: &Store, client: &Client, profile: &str) -> Option<Value> {
-    let pool = store.pool(client).await.ok()?;
-    let row: Option<(i32, bool, i64)> = sqlx::query_as(
-        "select p.capacity, p.draining,
-                (select count(*) from llk_leases l where l.profile = p.name and l.expires_at > now())
-            from llk_profiles p where p.name = $1",
-    )
-    .bind(profile)
-    .fetch_optional(pool)
-    .await
-    .ok()?;
-    row.map(|(capacity, draining, live)| {
-        json!({"capacity": capacity, "draining": draining, "active_leases": live})
-    })
 }
 
 /// Take one slot on a profile until T. Admission is counted inside one transaction with an
@@ -180,10 +192,10 @@ pub async fn acquire(
         Ok(answer) => {
             // A refusal wrote nothing, so dropping the transaction is the whole rollback; a lease
             // is committed before it is answered.
-            if answer.get("lease_id").is_some() {
-                if let Err(error) = transaction.commit().await {
-                    return unreachable(crate::failure::Failure::Store(error.to_string()));
-                }
+            if answer.get("lease_id").is_some()
+                && let Err(error) = transaction.commit().await
+            {
+                return unreachable(crate::failure::Failure::Store(error.to_string()));
             }
             answer
         }
@@ -238,6 +250,17 @@ async fn take(
     }))
 }
 
+/// One lease as it is read: id, profile, run, agent, created, expires, live.
+type LeaseRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+    bool,
+);
+
 /// One lease, and whether it is still live.
 pub async fn get(store: &Store, client: &Client, lease_id: &str) -> Value {
     if !is_lease_id(lease_id) {
@@ -247,11 +270,14 @@ pub async fn get(store: &Store, client: &Client, lease_id: &str) -> Value {
         Ok(pool) => pool,
         Err(failure) => return unreachable(failure),
     };
-    let row: Option<(String, String, Option<String>, Option<String>, String, String, bool)> =
-        match sqlx::query_as(LEASE).bind(lease_id).fetch_optional(pool).await {
-            Ok(row) => row,
-            Err(error) => return unreachable(crate::failure::Failure::Store(error.to_string())),
-        };
+    let row: Option<LeaseRow> = match sqlx::query_as(LEASE)
+        .bind(lease_id)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(row) => row,
+        Err(error) => return unreachable(crate::failure::Failure::Store(error.to_string())),
+    };
     match row {
         Some((id, profile, run_id, agent, created_at, expires_at, live)) => json!({
             "lease_id": id, "profile": profile, "run_id": run_id, "agent": agent,
@@ -261,9 +287,44 @@ pub async fn get(store: &Store, client: &Client, lease_id: &str) -> Value {
     }
 }
 
+/// A lease's recorded agent, or `None` when there is no such lease.
+async fn agent_of(
+    store: &Store,
+    client: &Client,
+    lease_id: &str,
+) -> Result<Option<Option<String>>, Value> {
+    let pool = store.pool(client).await.map_err(unreachable)?;
+    sqlx::query_as::<_, (Option<String>,)>(HOLDER)
+        .bind(lease_id)
+        .fetch_optional(pool)
+        .await
+        .map(|row| row.map(|(agent,)| agent))
+        .map_err(|error| unreachable(crate::failure::Failure::Store(error.to_string())))
+}
+
+/// Whether a lease admits this caller. The tool's container is shared by every agent that has the
+/// tool, so a lease id is not an identity by itself: a lease records the agent that took it, and
+/// only that agent may renew or release it. A lease taken with no agent is open to whoever has
+/// the id, which is what a run that does not name itself gets.
+fn may_act(recorded: &Option<String>, asking: Option<&str>) -> bool {
+    match recorded {
+        None => true,
+        Some(agent) => asking == Some(agent.as_str()),
+    }
+}
+
+const NOT_HOLDER: &str = "a lease is renewed and released by the agent that took it: pass `agent` \
+                          as it was passed to `lease`";
+
 /// Push a live lease's expiry out. A lease that has lapsed is not renewed: it is gone, and the
 /// caller reads `no_live_lease` rather than a slot it no longer holds.
-pub async fn renew(store: &Store, client: &Client, lease_id: &str, asked: Option<i64>) -> Value {
+pub async fn renew(
+    store: &Store,
+    client: &Client,
+    lease_id: &str,
+    asked: Option<i64>,
+    holder: Option<&str>,
+) -> Value {
     if !is_lease_id(lease_id) {
         return json!({"refused": "invalid_lease_id", "lease_id": lease_id});
     }
@@ -271,6 +332,16 @@ pub async fn renew(store: &Store, client: &Client, lease_id: &str, asked: Option
         Ok(ttl) => ttl,
         Err(refusal) => return refusal,
     };
+    let recorded = match agent_of(store, client, lease_id).await {
+        Ok(recorded) => recorded,
+        Err(refusal) => return refusal,
+    };
+    let Some(recorded) = recorded else {
+        return json!({"refused": "unknown_lease", "lease_id": lease_id});
+    };
+    if !may_act(&recorded, holder) {
+        return json!({"refused": "not_holder", "lease_id": lease_id, "detail": NOT_HOLDER});
+    }
     let pool = match store.pool(client).await {
         Ok(pool) => pool,
         Err(failure) => return unreachable(failure),
@@ -289,10 +360,26 @@ pub async fn renew(store: &Store, client: &Client, lease_id: &str, asked: Option
     }
 }
 
-/// Give a slot back early.
-pub async fn release(store: &Store, client: &Client, lease_id: &str) -> Value {
+/// Give a slot back early. Refused for a lease that is not the caller's, and for one that is not
+/// there: `not_holder` and `unknown_lease` are different things and a person acts differently.
+pub async fn release(
+    store: &Store,
+    client: &Client,
+    lease_id: &str,
+    holder: Option<&str>,
+) -> Value {
     if !is_lease_id(lease_id) {
         return json!({"refused": "invalid_lease_id", "lease_id": lease_id});
+    }
+    let recorded = match agent_of(store, client, lease_id).await {
+        Ok(recorded) => recorded,
+        Err(refusal) => return refusal,
+    };
+    let Some(recorded) = recorded else {
+        return json!({"refused": "unknown_lease", "lease_id": lease_id});
+    };
+    if !may_act(&recorded, holder) {
+        return json!({"refused": "not_holder", "lease_id": lease_id, "detail": NOT_HOLDER});
     }
     let pool = match store.pool(client).await {
         Ok(pool) => pool,
@@ -353,13 +440,17 @@ async fn change(
     let Some((was_capacity, was_draining)) = row else {
         return Ok(json!({"refused": "unknown_profile", "profile": profile}));
     };
-    let capacity = capacity.map_or(was_capacity as i64, |capacity| capacity);
+    let capacity = capacity.unwrap_or(i64::from(was_capacity));
     if capacity < 1 {
         return Ok(json!({"refused": "capacity_below_one", "profile": profile}));
     }
+    let capacity = match capacity_of(capacity) {
+        Ok(capacity) => capacity,
+        Err(refusal) => return Ok(refusal),
+    };
     let draining = draining.unwrap_or(was_draining);
     sqlx::query(SET_CAPACITY)
-        .bind(capacity as i32)
+        .bind(capacity)
         .bind(draining)
         .bind(profile)
         .execute(&mut **transaction)
@@ -391,7 +482,12 @@ mod tests {
     #[test]
     fn a_lease_id_is_a_uuid_before_it_reaches_the_database() {
         assert!(is_lease_id("a24163e7-85ef-4fd0-a84d-6a8c9b99dc3b"));
-        for bad in ["", "a24163e7", "a24163e7-85ef-4fd0-a84d", "zzzzzzzz-85ef-4fd0-a84d-6a8c9b99dc3b"] {
+        for bad in [
+            "",
+            "a24163e7",
+            "a24163e7-85ef-4fd0-a84d",
+            "zzzzzzzz-85ef-4fd0-a84d-6a8c9b99dc3b",
+        ] {
             assert!(!is_lease_id(bad), "{bad}");
         }
     }
@@ -400,10 +496,52 @@ mod tests {
     /// have to learn a second word for it.
     #[test]
     fn the_refusals_are_the_ones_callers_branch_on() {
-        let refused = ["unknown_profile", "draining", "at_capacity", "unknown_lease",
-            "no_live_lease", "invalid_lease_id", "capacity_below_one", "store_unreachable",
-            "ttl_out_of_range"];
-        assert_eq!(refused.len(), 9);
-        assert_eq!(ttl(Some(0)).unwrap_err()["refused"], refused[8]);
+        let refused = [
+            "unknown_profile",
+            "draining",
+            "at_capacity",
+            "unknown_lease",
+            "no_live_lease",
+            "invalid_lease_id",
+            "capacity_below_one",
+            "capacity_out_of_range",
+            "store_unreachable",
+            "ttl_out_of_range",
+            "not_holder",
+        ];
+        assert_eq!(refused.len(), 11);
+        assert_eq!(ttl(Some(0)).unwrap_err()["refused"], refused[9]);
+        assert!(refused.contains(&"not_holder"));
+    }
+
+    #[test]
+    fn a_capacity_is_one_that_fits_an_integer_column() {
+        assert_eq!(capacity_of(1).unwrap(), 1);
+        assert_eq!(capacity_of(i64::from(i32::MAX)).unwrap(), i32::MAX);
+        for too_big in [i64::from(i32::MAX) + 1, i64::MAX] {
+            assert_eq!(
+                capacity_of(too_big).unwrap_err()["refused"],
+                "capacity_out_of_range"
+            );
+        }
+        assert_eq!(
+            capacity_of(0).unwrap_err()["refused"],
+            "capacity_out_of_range"
+        );
+    }
+
+    /// A lease taken by an agent is only renewed or released by that agent. One taken with no
+    /// agent is open to whoever holds the id, which is what an unnamed run gets.
+    #[test]
+    fn a_lease_admits_the_agent_that_took_it_and_no_other() {
+        let taken = Some("tars".to_owned());
+        assert!(may_act(&taken, Some("tars")));
+        assert!(!may_act(&taken, Some("sparky")));
+        assert!(
+            !may_act(&taken, None),
+            "an unnamed caller is not the holder"
+        );
+        assert!(may_act(&None, None));
+        assert!(may_act(&None, Some("anyone")));
     }
 }

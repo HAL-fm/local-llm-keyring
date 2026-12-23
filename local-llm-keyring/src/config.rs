@@ -75,24 +75,6 @@ impl Reference {
             )),
         }
     }
-
-    /// The reference as it was written.
-    pub fn as_str(&self) -> String {
-        match self {
-            Reference::Db(path) => format!("db:{path}"),
-            Reference::File(path) => format!("file:{path}"),
-            Reference::Bao(path) => format!("bao:{path}"),
-        }
-    }
-}
-
-/// What a reference resolved to: the document, and the version it was read at.
-#[derive(Debug, Clone)]
-pub struct Resolved {
-    pub reference: Reference,
-    /// The version the document was read at, where the scheme has versions.
-    pub version: Option<i64>,
-    pub document: Value,
 }
 
 /// Read the document a reference names.
@@ -105,7 +87,7 @@ pub async fn resolve(
     client: &Client,
     reference: &Reference,
     version: Option<i64>,
-) -> Result<Resolved, String> {
+) -> Result<Value, String> {
     match reference {
         Reference::Db(path) => {
             let found = store
@@ -113,11 +95,7 @@ pub async fn resolve(
                 .await
                 .map_err(|failure| format!("`config` db:{path}: {failure}"))?;
             match found {
-                Some((at, document)) => Ok(Resolved {
-                    reference: reference.clone(),
-                    version: Some(at),
-                    document,
-                }),
+                Some((_, document)) => Ok(document),
                 None if version.is_some() => Err(format!(
                     "`config` db:{path} has no version {}: it is not that version now",
                     version.unwrap_or_default()
@@ -134,55 +112,9 @@ pub async fn resolve(
                     "`config` file:{path} is larger than {FILE_LIMIT} bytes"
                 ));
             }
-            let document: Value = serde_json::from_str(&text)
-                .map_err(|error| format!("`config` file:{path} is not one JSON document: {error}"))?;
-            Ok(Resolved {
-                reference: reference.clone(),
-                version: None,
-                document,
-            })
+            serde_json::from_str(&text)
+                .map_err(|error| format!("`config` file:{path} is not one JSON document: {error}"))
         }
-        Reference::Bao(path) => Err(format!(
-            "`config` bao:{path}: the `bao:` scheme is not implemented in this build: `db:` and \
-             `file:` are"
-        )),
-    }
-}
-
-/// Replace the document a reference names, check-and-set.
-///
-/// Returns the version written. `expected` names the version the caller read; a write whose
-/// expectation has moved on is refused, and the refusal carries the version that is there, so a
-/// caller can read again and retry. A `file:` reference is read-only, and `bao:` is unimplemented:
-/// both are refused, named.
-pub async fn set(
-    store: &Store,
-    client: &Client,
-    reference: &Reference,
-    expected: Option<i64>,
-    document: &Value,
-) -> Result<i64, String> {
-    match reference {
-        Reference::Db(path) => match store.set_config(client, path, expected, document).await {
-            Ok(Some(version)) => Ok(version),
-            Ok(None) => {
-                let now = store
-                    .config(client, path, None)
-                    .await
-                    .ok()
-                    .flatten()
-                    .and_then(|(version, _)| Some(version));
-                Err(format!(
-                    "`config` db:{path} is at version {}: the write expected {}",
-                    now.map_or_else(|| "an unknown".to_owned(), |v| v.to_string()),
-                    expected.map_or_else(|| "a new row".to_owned(), |v| v.to_string())
-                ))
-            }
-            Err(failure) => Err(format!("`config` db:{path}: {failure}")),
-        },
-        Reference::File(path) => Err(format!(
-            "`config` file:{path} is read-only: a mounted document is not written by the tool"
-        )),
         Reference::Bao(path) => Err(format!(
             "`config` bao:{path}: the `bao:` scheme is not implemented in this build: `db:` and \
              `file:` are"
@@ -224,20 +156,18 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_reference_survives_a_round_trip() {
-        for text in ["db:keyring/default", "file:/config/x.json", "bao:kv/platform/keyring"] {
-            assert_eq!(Reference::parse(text).unwrap().as_str(), text);
-        }
-    }
-
     /// The scheme is present from the start so the interface does not change when a vault backs
     /// it; it is refused with the schemes that do work, never with "unknown".
     #[tokio::test]
     async fn bao_is_refused_by_name_and_not_by_being_unknown() {
-        let why = resolve(&Store::default(), &Client::default(), &Reference::Bao("kv/x".into()), None)
-            .await
-            .unwrap_err();
+        let why = resolve(
+            &Store::default(),
+            &Client::default(),
+            &Reference::Bao("kv/x".into()),
+            None,
+        )
+        .await
+        .unwrap_err();
         assert!(why.contains("not implemented"), "{why}");
         assert!(why.contains("`db:` and `file:`"), "{why}");
     }

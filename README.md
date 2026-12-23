@@ -32,7 +32,39 @@ give the key, and do not record this tool's log with content included (for examp
 with `include_content: true`).
 
 API for an agent's program (`dependency-tools api`, caller read from the daemon's stamp): `POST /api/connection`
-(agents only; includes the key), `POST /api/status` (agent or client; no key), `POST /api/reports`.
+(agents only; includes the key), `POST /api/status` (agent or client; no key), `POST /api/reports`, and three
+reads for a board or a console — `GET /api/wards`, `GET /api/wards/{name}`, `GET /api/profiles`.
+
+## The estate: wards and leases
+
+The same container is also the estate's read surface and its lease authority: the wards the inference lanes
+are (each with a `hospital.profile/v1` contract), and the leases on them. Because both live in one tool,
+a ward's `active_leases` is a query rather than a call to a second container.
+
+| MCP tool | | |
+|---|---|---|
+| `list_wards` | the board: every ward, its contract, whether it is really answering (and `reason` when not), drain, capacity, leases out. Each read probes every ward, all at once. |
+| `get_ward` | one ward **as registered** — the record, not the board |
+| `refresh` | probe now and answer the board |
+| `set_contract` | replace the contract of a ward that is there; a name that is no ward is refused, not made |
+| `profiles` | capacity, live leases and draining, per profile |
+| `lease` | one slot on a profile until T — a slot, not a permission |
+| `lease_get` / `renew` / `release` | read, extend, or give back a lease |
+| `set_capacity` | change a capacity, drain a profile, or both |
+
+Capacity is counted from live leases inside one transaction holding `pg_advisory_xact_lock(hashtext(profile))`,
+so two callers cannot both take the last slot, and expired leases are swept before every count. A lease
+records the `agent` that took it, and only that agent may renew or release it: a lease id alone is not an
+identity in a container every agent with the tool shares.
+
+`set_contract` and `set_capacity` are estate-wide controls — whoever may use the tool may change what a ward
+admits or drain a profile. The gate on them is who is given the tool, so declare an estate board apart from a
+single agent's keyring.
+
+A ward's endpoint is judged by the same address policy as `base_url`: private networks allowed, and
+link-local, unspecified, multicast and the `169.254.169.254` metadata address refused. A ward's document
+arrives from the database rather than from an argument, so the probe must not be aimable at the metadata
+service by whoever can write it.
 
 ## Status, and what has been verified
 
@@ -75,9 +107,25 @@ Two deployment facts learned the hard way:
   "name": "default", "allow_private_urls": true, "timeout_seconds": 10 }
 ```
 
-Only `base_url` is required. The API key is **not** an argument: arguments are hashed into the tool's identity
-and readable by whoever can read the template, so the key is set with `set_api_key` and kept in the tool's
-database.
+To be an estate board as well, it can carry the registry and the capacities it starts from — read once, while
+its database holds none — and the gateway whose routes decide whether an external pool is served:
+
+```json
+{ "base_url": "http://192.168.1.80:11434/v1", "backend_type": "ollama",
+  "wards": { "ollama": { "profile": "http://192.168.1.80:11434/v1", "local": true,
+                         "contract": { "schema": "hospital.profile/v1", "pool_id": "ollama",
+                                       "agent_allowlist": ["tars"], "concurrency": 2,
+                                       "accepted_model_classes": ["local"],
+                                       "fallback_policy": "deny" } } },
+  "profiles": { "ollama": { "capacity": 2 } },
+  "gateway": "http://192.168.1.80:4000" }
+```
+
+`base_url` is required **unless** `config` names where the settings are: `{"config": "db:keyring/default",
+"version": 3}` (or `file:/config/keyring.json`) keeps the template's identity while the settings behind it
+change, since arguments are hashed into that identity. A `bao:` reference is refused by name until a vault
+backs it. The API key is **not** an argument: arguments are readable by whoever can read the template, so the
+key is set with `set_api_key` and kept in the tool's database.
 
 | server | typical `base_url` |
 |---|---|

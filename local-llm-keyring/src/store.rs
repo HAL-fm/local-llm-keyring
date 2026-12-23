@@ -76,14 +76,6 @@ const RUNS: &str = "select \"index\", to_char(at at time zone 'UTC', 'YYYY-MM-DD
 /// than a dependency for it.
 const CONFIG: &str = "select version, doc::text from llk_config where path = $1 and ($2::bigint is null or version = $2)";
 
-/// Check-and-set: a first write is version 1; a later one moves the version on, and only while the
-/// row is still at the version the caller expected. No row answered means the expectation had
-/// moved, and the caller is refused.
-const SET_CONFIG: &str = "insert into llk_config (path, version, doc) values ($1, 1, $3::jsonb)
-    on conflict (path) do update set version = llk_config.version + 1, doc = excluded.doc, updated = now()
-    where $2::bigint is null or llk_config.version = $2
-    returning version";
-
 /// The API key, as a run is handed it.
 #[derive(Debug, Clone)]
 pub struct Key {
@@ -228,29 +220,11 @@ impl Store {
         row.map(|(at, text)| {
             serde_json::from_str(&text)
                 .map(|document| (at, document))
-                .map_err(|error| Failure::Store(format!("the stored document is not JSON: {error}")))
+                .map_err(|error| {
+                    Failure::Store(format!("the stored document is not JSON: {error}"))
+                })
         })
         .transpose()
-    }
-
-    /// Write a document, check-and-set. `None` means the row had moved on: the caller's expectation
-    /// was not the version that is there.
-    pub async fn set_config(
-        &self,
-        client: &Client,
-        path: &str,
-        expected: Option<i64>,
-        document: &serde_json::Value,
-    ) -> Result<Option<i64>, Failure> {
-        let text = serde_json::to_string(document)
-            .map_err(|error| Failure::Store(format!("the document is not JSON: {error}")))?;
-        let row: Option<(i64,)> = sqlx::query_as(SET_CONFIG)
-            .bind(path)
-            .bind(expected)
-            .bind(text)
-            .fetch_optional(self.pool(client).await?)
-            .await?;
-        Ok(row.map(|(version,)| version))
     }
 }
 

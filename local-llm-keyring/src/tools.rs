@@ -278,29 +278,35 @@ pub const SET_CAPACITY: &str = "set_capacity";
 
 pub const LIST_WARDS_DESCRIPTION: &str = "The inference estate as one board: every ward with its `hospital.profile/v1` contract, whether it is \
 really answering (`active`, and `reason` when it is not), whether it is draining, its capacity and the leases out on it. \
-`local` is our metal, and the board's own `active` says whether anything is serving. Each read probes every ward."; 
-pub const GET_WARD_DESCRIPTION: &str =
-    "One ward by name: its contract, its state as last read, and the leases out on it.";
+`local` is our metal, and the board's own `active` says whether anything is serving. Each read probes every ward.";
+pub const GET_WARD_DESCRIPTION: &str = "One ward as registered: its profile, its `hospital.profile/v1` contract and its other members. \
+This is the record, not the board: `list_wards` is what probes, and what says whether a ward is answering.";
 pub const REFRESH_DESCRIPTION: &str = "Probe every ward now and answer the board, which is what `list_wards` does: a board is read, \
 not kept, so this exists for a caller that means to say so.";
-pub const SET_CONTRACT_DESCRIPTION: &str = "Replace a ward's `hospital.profile/v1` contract, refused if it does not pass: schema, `pool_id`, \
+pub const SET_CONTRACT_DESCRIPTION: &str = "Replace the contract of a ward that is there, refused if it fails `hospital.profile/v1`: schema, `pool_id`, \
 a non-empty `agent_allowlist`, `concurrency` at least 1, non-empty `accepted_model_classes`, and `fallback_policy` deny or allow-declared. \
-The contract is what makes a ward schedulable, and it lives here, not in a vault.";
+A name that is no ward is refused rather than made. This is an estate-wide control: whoever may use this tool may change what a ward \
+admits, so the gate on it is who is given the tool, not the tool's own authority.";
 pub const PROFILES_DESCRIPTION: &str = "Every profile's leases: capacity, live leases and whether it is draining. Expired leases are swept \
 before the count, so a slot held by a lapsed lease is not counted against you.";
 pub const LEASE_DESCRIPTION: &str = "Take one slot on a profile until T, answered with `lease_id`, `expires_at` and `ttl_seconds`. Refused with \
-`at_capacity`, `draining`, `unknown_profile` or `ttl_out_of_range` (ttl is 1 to 86400 seconds, default 300). A lease is a slot, not a permission.";
+`at_capacity`, `draining`, `unknown_profile` or `ttl_out_of_range` (ttl is 1 to 86400 seconds, default 300). A lease is a slot, not a permission. \
+Name the `agent` taking it: a lease records it, and only that agent may renew or release it.";
 pub const LEASE_GET_DESCRIPTION: &str =
     "One lease, and whether it is still live. Refused with `unknown_lease`.";
-pub const RENEW_DESCRIPTION: &str = "Push a live lease's expiry out. A lease that has lapsed is not renewed: it is gone, and the answer is \
-`no_live_lease`, not a slot you no longer hold.";
-pub const RELEASE_DESCRIPTION: &str = "Give a slot back early. Refused with `unknown_lease` if it is not held.";
+pub const RENEW_DESCRIPTION: &str = "Push a live lease's expiry out, as the agent that took it: pass `agent` as `lease` recorded it, and a \
+lease taken by another agent answers `not_holder`. A lease that has lapsed is not renewed: it is gone, and the answer is `no_live_lease`.";
+pub const RELEASE_DESCRIPTION: &str = "Give a slot back early, as the agent that took it. A lease taken by another agent answers `not_holder`, \
+and one that is not there answers `unknown_lease`.";
 pub const SET_CAPACITY_DESCRIPTION: &str = "Change a profile's capacity, drain it, or both. Capacity is at least 1: a profile with no slot is \
-what draining is for, and says so. The contract stays in the wards; this is only the capacity it implies.";
+what draining is for, and says so. The contract stays in the wards; this is only the capacity it implies. This is an estate-wide control: \
+whoever may use this tool may drain a profile, so the gate on it is who is given the tool.";
 
 /// The gateway the arguments name, if any: without one, a reachable external pool reads as ready.
 fn gateway() -> Option<String> {
-    registered().ok().and_then(|arguments| arguments.gateway.clone())
+    registered()
+        .ok()
+        .and_then(|arguments| arguments.gateway.clone())
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -348,10 +354,24 @@ pub struct OneLease {
 pub struct RenewRequest {
     /// The lease's id.
     pub lease_id: String,
+    /// The agent that took the lease, as `lease` recorded it. A lease taken by an agent is only
+    /// renewed by that agent.
+    #[serde(default)]
+    pub agent: Option<String>,
     /// How long the slot is held from now, in seconds: 1 to 86400. Absent is 300.
     #[serde(default)]
     #[schemars(range(min = 1, max = 86400))]
     pub ttl: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseRequest {
+    /// The lease's id.
+    pub lease_id: String,
+    /// The agent that took the lease. A lease taken by an agent is only released by that agent.
+    #[serde(default)]
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -416,12 +436,19 @@ pub async fn renew(state: &State, parameters: RenewRequest) -> Result<Value, Fai
         &state.client,
         &parameters.lease_id,
         parameters.ttl,
+        parameters.agent.as_deref(),
     )
     .await)
 }
 
-pub async fn release(state: &State, parameters: OneLease) -> Result<Value, Failure> {
-    Ok(crate::apothecary::release(&state.store, &state.client, &parameters.lease_id).await)
+pub async fn release(state: &State, parameters: ReleaseRequest) -> Result<Value, Failure> {
+    Ok(crate::apothecary::release(
+        &state.store,
+        &state.client,
+        &parameters.lease_id,
+        parameters.agent.as_deref(),
+    )
+    .await)
 }
 
 pub async fn set_capacity(state: &State, parameters: ChangeCapacity) -> Result<Value, Failure> {

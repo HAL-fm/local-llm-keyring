@@ -14,12 +14,15 @@
 //! than claiming a state it cannot know. Local lanes name an HTTP endpoint and are checked at
 //! `/v1/models`; an open port is not the same as a model served.
 
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use diverge_sdk::container_proxy::inside::Client;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::apothecary;
+use crate::endpoint::{Endpoint, judge};
+use crate::remote::{Remote, Unreached};
 use crate::store::Store;
 
 /// The contract a ward must carry to be schedulable.
@@ -35,16 +38,16 @@ pub const REQUIRED: [&str; 5] = [
     "fallback_policy",
 ];
 
-/// How long a probe waits, and how long a gateway's routes are trusted.
+/// How long a probe waits, and how long an address lookup takes before it is given up on.
 const PROBE: Duration = Duration::from_secs(4);
 const CONNECT: Duration = Duration::from_secs(5);
-const ROUTES: Duration = Duration::from_secs(2);
 
 const WARDS: &str = "select name, doc::text from llk_wards order by name";
 const WARD: &str = "select doc::text from llk_wards where name = $1";
-const SEED: &str = "insert into llk_wards (name, doc) values ($1, $2::jsonb) on conflict (name) do nothing";
-const SET_CONTRACT: &str =
-    "insert into llk_wards (name, doc) values ($1, $2::jsonb)
+const COUNTED: &str = "select count(*) from llk_wards";
+const SEED: &str =
+    "insert into llk_wards (name, doc) values ($1, $2::jsonb) on conflict (name) do nothing";
+const SET_CONTRACT: &str = "insert into llk_wards (name, doc) values ($1, $2::jsonb)
      on conflict (name) do update set doc = excluded.doc, updated = now()";
 
 /// A ward's contract errors, each naming the ward. Empty means schedulable.
@@ -78,63 +81,122 @@ pub fn validate(name: &str, ward: &Value) -> Vec<String> {
         errors.push(format!("{name}: concurrency must be a positive int"));
     }
     if !some_list("accepted_model_classes") {
-        errors.push(format!("{name}: accepted_model_classes must be a non-empty list"));
+        errors.push(format!(
+            "{name}: accepted_model_classes must be a non-empty list"
+        ));
     }
     if !matches!(
         contract.get("fallback_policy").and_then(Value::as_str),
         Some("deny" | "allow-declared")
     ) {
-        errors.push(format!("{name}: fallback_policy must be deny|allow-declared"));
+        errors.push(format!(
+            "{name}: fallback_policy must be deny|allow-declared"
+        ));
     }
     errors
 }
 
+/// Why a ward could not be reached at all, as opposed to reached and not serving.
+enum Unprobeable {
+    /// The address is one the policy always refuses: link-local (the cloud metadata service),
+    /// unspecified, multicast.
+    Refused,
+    /// The name did not resolve, or the endpoint is not a URL.
+    Unresolved,
+}
+
+/// A ward's endpoint, judged by the same policy the keyring applies to its own `base_url`.
+///
+/// This matters because a ward's document is not an argument: it arrives from the database, or
+/// from a document a `config` reference names, so whoever can write either could otherwise point
+/// a probe at `169.254.169.254`. Private networks are allowed — the estate's lanes are on the LAN
+/// — and the always-refused ranges never are. `Remote` resolves the name, judges every address,
+/// and then connects to the addresses it judged, so the name cannot change under it.
+fn guarded(url: &str) -> Result<Remote, Unprobeable> {
+    let endpoint = Endpoint::parse(url).map_err(|_| Unprobeable::Unresolved)?;
+    Ok(Remote {
+        endpoint,
+        allow_private: true,
+        timeout: PROBE,
+        api_key: None,
+    })
+}
+
 /// A serving lane answers `/v1/models`; an open port is not the same as a model served.
 async fn http_ready(url: &str) -> (bool, Option<String>) {
-    let Ok(client) = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(PROBE)
-        .build()
-    else {
-        return (false, Some("unreachable".to_owned()));
+    let base = url.trim_end_matches('/');
+    let remote = match guarded(base) {
+        Ok(remote) => remote,
+        Err(_) => return (false, Some("not_a_url".to_owned())),
     };
-    for suffix in ["/v1/models", "/models"] {
-        let endpoint = format!("{}{suffix}", url.trim_end_matches('/'));
-        if let Ok(answer) = client.get(&endpoint).send().await {
-            if answer.status().as_u16() == 200 {
-                return (true, None);
-            }
+    let mut refused = false;
+    for tail in ["/v1/models", "/models"] {
+        match remote.get(&format!("{base}{tail}")).await {
+            Ok(answer) if (200..300).contains(&answer.status) => return (true, None),
+            Ok(_) => {}
+            Err(Unreached::NotAllowed(_)) => refused = true,
+            Err(_) => {}
         }
+    }
+    if refused {
+        return (false, Some("address_not_allowed".to_owned()));
     }
     (false, Some("no_models_endpoint".to_owned()))
 }
 
+/// Whether an external pool's host accepts a connection, judged before it is made.
+async fn reachable(host_port: &str) -> Result<bool, Unprobeable> {
+    let (host, port) = host_port.rsplit_once(':').ok_or(Unprobeable::Unresolved)?;
+    let port: u16 = port.parse().map_err(|_| Unprobeable::Unresolved)?;
+    let addresses: Vec<SocketAddr> = match host.parse::<IpAddr>() {
+        Ok(ip) => vec![SocketAddr::new(ip, port)],
+        Err(_) => tokio::time::timeout(CONNECT, tokio::net::lookup_host((host, port)))
+            .await
+            .map_err(|_| Unprobeable::Unresolved)?
+            .map_err(|_| Unprobeable::Unresolved)?
+            .collect(),
+    };
+    if addresses.is_empty() {
+        return Err(Unprobeable::Unresolved);
+    }
+    judge(&addresses, true).map_err(|_| Unprobeable::Refused)?;
+    for address in addresses {
+        let connected =
+            tokio::time::timeout(CONNECT, tokio::net::TcpStream::connect(address)).await;
+        if matches!(connected, Ok(Ok(_))) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Whether a gateway serves a route. TCP health says nothing about whether a deployment exists
-/// for an external pool, so both are asked.
+/// for an external pool, so both are asked; and the gateway is judged like any other endpoint.
 async fn route_served(gateway: &str, route: &str) -> bool {
-    let Ok(client) = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(ROUTES)
-        .build()
-    else {
+    let Ok(remote) = guarded(gateway) else {
         return false;
     };
     let endpoint = format!("{}/routes", gateway.trim_end_matches('/'));
-    match client.get(&endpoint).send().await {
-        Ok(answer) => match answer.json::<Value>().await {
-            Ok(body) => body
-                .get("routes")
-                .and_then(Value::as_array)
-                .is_some_and(|routes| routes.iter().any(|served| served.as_str() == Some(route))),
-            Err(_) => false,
-        },
+    match remote.get(&endpoint).await {
+        Ok(answer) => answer
+            .json()
+            .and_then(|body| body.get("routes").cloned())
+            .and_then(|routes| {
+                routes
+                    .as_array()
+                    .map(|routes| routes.iter().any(|served| served.as_str() == Some(route)))
+            })
+            .unwrap_or(false),
         Err(_) => false,
     }
 }
 
 /// What a probe can see, and said plainly when it cannot see.
 pub async fn probe(ward: &Value, gateway: Option<&str>) -> (bool, Option<String>) {
-    let profile = ward.get("profile").and_then(Value::as_str).unwrap_or_default();
+    let profile = ward
+        .get("profile")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if profile.starts_with("http://") || profile.starts_with("https://") {
         return http_ready(profile).await;
     }
@@ -143,23 +205,26 @@ pub async fn probe(ward: &Value, gateway: Option<&str>) -> (bool, Option<String>
             .get("profile_host")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let reachable = matches!(
-            tokio::time::timeout(CONNECT, tokio::net::TcpStream::connect(host)).await,
-            Ok(Ok(_))
-        );
+        let reached = match reachable(host).await {
+            Ok(reached) => reached,
+            Err(Unprobeable::Refused) => {
+                return (false, Some("address_not_allowed".to_owned()));
+            }
+            Err(Unprobeable::Unresolved) => return (false, Some("unreachable".to_owned())),
+        };
+        if !reached {
+            return (false, Some("unreachable".to_owned()));
+        }
         let route = ward
             .get("contract")
             .and_then(|contract| contract.get("model_route"))
             .and_then(Value::as_str);
-        if reachable {
-            if let (Some(gateway), Some(route)) = (gateway, route) {
-                if !route_served(gateway, route).await {
-                    return (false, Some("pool_not_routed".to_owned()));
-                }
-            }
-            return (true, None);
+        if let (Some(gateway), Some(route)) = (gateway, route)
+            && !route_served(gateway, route).await
+        {
+            return (false, Some("pool_not_routed".to_owned()));
         }
-        return (false, Some("unreachable".to_owned()));
+        return (true, None);
     }
     (false, Some("unit_unreachable".to_owned()))
 }
@@ -210,8 +275,14 @@ pub async fn board(store: &Store, client: &Client, gateway: Option<&str>) -> Val
         let contract = ward.get("contract").cloned().unwrap_or(Value::Null);
         let here = ward.get("local").and_then(Value::as_bool).unwrap_or(false);
         let held = leases.get(&name).cloned().unwrap_or(Value::Null);
-        let draining = contract.get("draining").and_then(Value::as_bool).unwrap_or(false)
-            || held.get("draining").and_then(Value::as_bool).unwrap_or(false);
+        let draining = contract
+            .get("draining")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            || held
+                .get("draining")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
         let errors = {
             let errors = validate(&name, &ward);
             if errors.is_empty() {
@@ -256,9 +327,12 @@ pub async fn board(store: &Store, client: &Client, gateway: Option<&str>) -> Val
 pub async fn get(store: &Store, client: &Client, name: &str) -> Value {
     let pool = match store.pool(client).await {
         Ok(pool) => pool,
-        Err(failure) => return json!({"refused": "store_unreachable", "detail": failure.to_string()}),
+        Err(failure) => {
+            return json!({"refused": "store_unreachable", "detail": failure.to_string()});
+        }
     };
-    let row: Result<Option<(String,)>, _> = sqlx::query_as(WARD).bind(name).fetch_optional(pool).await;
+    let row: Result<Option<(String,)>, _> =
+        sqlx::query_as(WARD).bind(name).fetch_optional(pool).await;
     match row {
         Ok(Some((text,))) => match serde_json::from_str::<Value>(&text) {
             Ok(ward) => json!({"name": name, "ward": ward}),
@@ -270,12 +344,7 @@ pub async fn get(store: &Store, client: &Client, name: &str) -> Value {
 }
 
 /// Replace a ward's contract, refused if it does not pass `hospital.profile/v1`.
-pub async fn set_contract(
-    store: &Store,
-    client: &Client,
-    name: &str,
-    contract: &Value,
-) -> Value {
+pub async fn set_contract(store: &Store, client: &Client, name: &str, contract: &Value) -> Value {
     let candidate = json!({"contract": contract});
     let errors = validate(name, &candidate);
     if !errors.is_empty() {
@@ -283,7 +352,9 @@ pub async fn set_contract(
     }
     let pool = match store.pool(client).await {
         Ok(pool) => pool,
-        Err(failure) => return json!({"refused": "store_unreachable", "detail": failure.to_string()}),
+        Err(failure) => {
+            return json!({"refused": "store_unreachable", "detail": failure.to_string()});
+        }
     };
     let existing = sqlx::query_as::<_, (String,)>(WARD)
         .bind(name)
@@ -291,10 +362,16 @@ pub async fn set_contract(
         .await;
     let mut ward = match existing {
         Ok(Some((text,))) => serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!({})),
-        Ok(None) => json!({"name": name}),
-        Err(error) => {
-            return json!({"refused": "store_unreachable", "detail": error.to_string()})
+        Ok(None) => {
+            return json!({
+                "refused": "unknown_ward",
+                "name": name,
+                "detail": "`set_contract` replaces the contract of a ward that is there. A ward is \
+                           made by the arguments that declare this tool; a name that is not one is \
+                           a typo, not a new lane",
+            });
         }
+        Err(error) => return json!({"refused": "store_unreachable", "detail": error.to_string()}),
     };
     if let Some(ward) = ward.as_object_mut() {
         ward.insert("contract".to_owned(), contract.clone());
@@ -320,6 +397,14 @@ pub async fn seed(store: &Store, client: &Client, wards: &Value) -> Result<usize
         .pool(client)
         .await
         .map_err(|failure| failure.to_string())?;
+    // Used once: the arguments are the registry only while the database holds none.
+    let (existing,): (i64,) = sqlx::query_as(COUNTED)
+        .fetch_one(pool)
+        .await
+        .map_err(|error| error.to_string())?;
+    if existing > 0 {
+        return Ok(0);
+    }
     let mut seeded = 0;
     for (name, ward) in wards {
         let done = sqlx::query(SEED)
@@ -333,10 +418,7 @@ pub async fn seed(store: &Store, client: &Client, wards: &Value) -> Result<usize
     Ok(seeded)
 }
 
-async fn load(
-    store: &Store,
-    client: &Client,
-) -> Result<Vec<(String, Value)>, String> {
+async fn load(store: &Store, client: &Client) -> Result<Vec<(String, Value)>, String> {
     let pool = store
         .pool(client)
         .await
@@ -379,10 +461,7 @@ mod tests {
         let cases = [
             (json!({}), "missing contract"),
             (json!({"contract": {}}), "schema != hospital.profile/v1"),
-            (
-                json!({"contract": {"schema": SCHEMA}}),
-                "missing pool_id",
-            ),
+            (json!({"contract": {"schema": SCHEMA}}), "missing pool_id"),
             (
                 json!({"contract": {"schema": SCHEMA, "pool_id": "p"}}),
                 "agent_allowlist must be a non-empty list",
@@ -421,7 +500,8 @@ mod tests {
     /// than reporting a state it cannot know.
     #[tokio::test]
     async fn a_unit_named_ward_is_unreachable_rather_than_invented() {
-        let (active, reason) = probe(&json!({"profile": "hal-fm-ward@thinker.service"}), None).await;
+        let (active, reason) =
+            probe(&json!({"profile": "hal-fm-ward@thinker.service"}), None).await;
         assert!(!active);
         assert_eq!(reason.as_deref(), Some("unit_unreachable"));
     }

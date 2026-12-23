@@ -79,7 +79,7 @@ pub fn all() -> Vec<Tool> {
         tool::<tools::LeaseRequest>(tools::LEASE, tools::LEASE_DESCRIPTION),
         tool::<tools::OneLease>(tools::LEASE_GET, tools::LEASE_GET_DESCRIPTION),
         tool::<tools::RenewRequest>(tools::RENEW, tools::RENEW_DESCRIPTION),
-        tool::<tools::OneLease>(tools::RELEASE, tools::RELEASE_DESCRIPTION),
+        tool::<tools::ReleaseRequest>(tools::RELEASE, tools::RELEASE_DESCRIPTION),
         tool::<tools::ChangeCapacity>(tools::SET_CAPACITY, tools::SET_CAPACITY_DESCRIPTION),
     ]
 }
@@ -124,9 +124,7 @@ async fn call(state: &State, request: CallToolRequestParams) -> Result<Value, Fa
         }
         tools::PROFILES => tools::structured(tools::profiles(state, parameters(request)?).await?),
         tools::LEASE => tools::structured(tools::lease(state, parameters(request)?).await?),
-        tools::LEASE_GET => {
-            tools::structured(tools::lease_get(state, parameters(request)?).await?)
-        }
+        tools::LEASE_GET => tools::structured(tools::lease_get(state, parameters(request)?).await?),
         tools::RENEW => tools::structured(tools::renew(state, parameters(request)?).await?),
         tools::RELEASE => tools::structured(tools::release(state, parameters(request)?).await?),
         tools::SET_CAPACITY => {

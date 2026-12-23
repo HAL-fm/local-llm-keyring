@@ -13,11 +13,11 @@
 //! injects may not be up when the program starts.
 
 mod api;
-mod arguments;
 mod apothecary;
+mod arguments;
+mod config;
 mod endpoint;
 mod failure;
-mod config;
 #[cfg(test)]
 mod integration_tests;
 mod ops;
