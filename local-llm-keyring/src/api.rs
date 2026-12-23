@@ -95,6 +95,21 @@ fn agent_or_client(headers: &HeaderMap) -> Result<(), Refusal> {
     }
 }
 
+/// The estate's reads: an agent, a client, or a **tool**. Atrium is a tool that draws the estate,
+/// and reading it there is the same act as reading it in a console — no secret is in a ward or a
+/// lease, and what bounds who sees it is who holds this keyring. A public caller is still refused:
+/// the board is the estate's, not the internet's.
+fn estate_reader(headers: &HeaderMap) -> Result<(), Refusal> {
+    match caller(headers)? {
+        Caller::Agent(_) | Caller::Client { .. } | Caller::Tool { .. } => Ok(()),
+        _ => Err(refused(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "only an agent, a client or a tool is answered",
+        )),
+    }
+}
+
 fn store(failure: crate::failure::Failure) -> Refusal {
     refused(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -215,7 +230,7 @@ pub async fn wards(
     Shared(state): Shared<Arc<State>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, Refusal> {
-    agent_or_client(&headers)?;
+    estate_reader(&headers)?;
     tools::list_wards(&state, tools::NoParameters {})
         .await
         .map(Json)
@@ -228,7 +243,7 @@ pub async fn ward(
     headers: HeaderMap,
     axum::extract::Path(name): axum::extract::Path<String>,
 ) -> Result<Json<Value>, Refusal> {
-    agent_or_client(&headers)?;
+    estate_reader(&headers)?;
     tools::get_ward(&state, tools::GetWard { name })
         .await
         .map(Json)
@@ -240,7 +255,7 @@ pub async fn profiles(
     Shared(state): Shared<Arc<State>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, Refusal> {
-    agent_or_client(&headers)?;
+    estate_reader(&headers)?;
     tools::profiles(&state, tools::NoParameters {})
         .await
         .map(Json)

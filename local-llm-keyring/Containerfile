@@ -20,6 +20,8 @@ RUN apk add --no-cache build-base
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY local-llm-keyring local-llm-keyring
+# The workspace has two crates; Cargo resolves the whole of it, and only this one is built.
+COPY atrium atrium
 RUN cargo build --release --locked -p local-llm-keyring
 
 # alpine:latest, by digest.

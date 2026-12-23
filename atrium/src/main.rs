@@ -99,9 +99,9 @@ impl Atrium {
 /// not known to the image until it is registered.
 async fn register(
     State(atrium): State<Atrium>,
-    Json(body): Json<Value>,
+    Json(request): Json<diverge_sdk::container_proxy::inside::register::request::Request>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let arguments: Arguments = match serde_json::from_value(body) {
+    let arguments: Arguments = match serde_json::from_value(request.arguments) {
         Ok(arguments) => arguments,
         Err(error) => {
             return Err((
