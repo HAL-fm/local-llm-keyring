@@ -2,16 +2,37 @@
 {
   "type": "tool",
   "name": "local-llm-keyring",
-  "description": "Holds the connection to a local OpenAI-compatible model server (LiteLLM, vLLM, llama.cpp, Ollama, LM Studio).",
+  "description": "Holds one local model server's connection, the estate's wards, and the leases on them.",
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Arguments",
-    "description": "The arguments the tool is made with.\n\nThe keyring holds the connection to **one** local OpenAI-compatible\nmodel server: where it is, which kind it is, and the API key to it\nwhere it needs one. It is a dependency tool, one container for\nevery agent that declares it with the same arguments, so another\nserver is another declaration (give it its own `name`).\n\nNothing secret is an argument: arguments are hashed into the\ntool's identity and are readable by whoever may read the template.\nThe API key is set with the `set_api_key` tool instead, kept in the\ntool's database, and never returned by any tool.",
+    "description": "The arguments the tool is made with.\n\nThe keyring holds the connection to **one** local OpenAI-compatible\nmodel server: where it is, which kind it is, and the API key to it\nwhere it needs one. It is a dependency tool, one container for\nevery agent that declares it with the same arguments, so another\nserver is another declaration (give it its own `name`).\n\nIt is also the estate: the wards its lanes are, and the leases on\nthem. A declaration may carry those directly (below), or name them\nwith `config`, which is the form that keeps the template's identity\nstill while the settings behind it move.\n\nNothing secret is an argument: arguments are hashed into the\ntool's identity and are readable by whoever may read the template.\nThe API key is set with the `set_api_key` tool instead, kept in the\ntool's database, and never returned by any tool.",
     "type": "object",
     "properties": {
       "base_url": {
-        "description": "The server's OpenAI-compatible base URL, as a client library takes it, usually ending in `/v1`:\n`http://localhost:4000/v1` (LiteLLM), `http://localhost:8000/v1` (vLLM),\n`http://localhost:8080/v1` (llama.cpp), `http://localhost:11434/v1` (Ollama),\n`http://localhost:1234/v1` (LM Studio). Note that `localhost` inside a tool's container is the\ncontainer itself, not the machine it runs on: see this image's document.",
-        "type": "string"
+        "description": "The server's OpenAI-compatible base URL, as a client library takes it, usually ending in `/v1`:\n`http://localhost:4000/v1` (LiteLLM), `http://localhost:8000/v1` (vLLM),\n`http://localhost:8080/v1` (llama.cpp), `http://localhost:11434/v1` (Ollama),\n`http://localhost:1234/v1` (LM Studio). Note that `localhost` inside a tool's container is the\ncontainer itself, not the machine it runs on: see this image's document. Required unless\n`config` names where the settings are; absent with `config`, the document supplies it, and\nabsent from both, this keyring has no model server to reach and says so.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null
+      },
+      "config": {
+        "description": "A reference to the settings instead of the settings themselves: `scheme:path`, as\n`db:keyring/default` (a row of this tool's own template database) or\n`file:/config/keyring.json` (an absolute path in the container, mounted read-only).\nArguments are hashed into the template's id, so a declaration by reference keeps its\nidentity while what it points at changes. Refused together with `base_url` and the rest:\ngive one form or the other.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null
+      },
+      "version": {
+        "description": "The version of `config` to read. Absent follows it: the newest is read at every start.\nA version pins it, so the tool's identity is reproducible while the slot moves on.",
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int64",
+        "default": null
       },
       "name": {
         "description": "A label for this keyring, so that two keyrings for two servers are two distinct ones.\nLetters, digits, `.`, `_` and `-`, at most 64 characters. Absent is `default`.",
@@ -47,12 +68,25 @@
         "minimum": 1,
         "maximum": 300,
         "default": 10
+      },
+      "wards": {
+        "description": "The initial ward registry, used once: when this tool's database holds no wards yet.\n`{name: {profile, local, contract, \u2026}}`, where each ward's `contract` is a\n`hospital.profile/v1` contract. After that the database is the registry and this is ignored.",
+        "default": {}
+      },
+      "profiles": {
+        "description": "The capacities to seed, used once: when this tool's database holds no profiles yet.\n`{name: {capacity, draining}}`. After that the database is the authority.",
+        "default": {}
+      },
+      "gateway": {
+        "description": "A gateway whose routes decide whether an external pool is actually served. Absent, routes\nare not checked and a reachable socket reads as ready \u2014 which is not the same thing.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null
       }
     },
     "additionalProperties": false,
-    "required": [
-      "base_url"
-    ],
     "$defs": {
       "BackendType": {
         "description": "Which kind of local model server answers at `base_url`.\n\nEvery kind speaks the OpenAI-compatible API under `base_url`. The\nkind decides only which *health* endpoints are probed. `auto`\nworks it out from what answers.",
@@ -109,18 +143,28 @@ The tool that holds the **connection to one local OpenAI-compatible model server
 it is, and the API key to it where it needs one. It speaks to a LiteLLM proxy, vLLM, llama.cpp
 (`llama-server`), Ollama, LM Studio, or anything else that serves `/v1/models` and `/v1/chat/completions`.
 
+It is also **the estate**: the wards the inference lanes are, each with its `hospital.profile/v1` contract,
+and the leases on them. One board of what is really serving, and the authority that keeps two runs off the
+last slot. The two live in one container, so a ward's `active_leases` is a query rather than a call to a
+second tool.
+
 This image is not made, endorsed or supported by any of those projects.
 
 ## Arguments
 
 | member | required | meaning |
 |---|---|---|
-| `base_url` | yes | The server's OpenAI-compatible base URL, usually ending in `/v1`: `http://localhost:4000/v1` (LiteLLM), `:8000/v1` (vLLM), `:8080/v1` (llama.cpp), `:11434/v1` (Ollama), `:1234/v1` (LM Studio). |
+| `base_url` | unless `config` | The server's OpenAI-compatible base URL, usually ending in `/v1`: `http://localhost:4000/v1` (LiteLLM), `:8000/v1` (vLLM), `:8080/v1` (llama.cpp), `:11434/v1` (Ollama), `:1234/v1` (LM Studio). Absent with `config`, the document supplies it. |
+| `config` | no | A reference to the settings instead of the settings themselves: `scheme:path`. `db:keyring/default` reads a row of this tool's own template database; `file:/config/keyring.json` reads a document mounted read-only. A `bao:` reference is refused by name until it is implemented. Arguments are hashed into the template's id, so a declaration by reference keeps its identity while what it points at changes. |
+| `version` | no | The version of `config` to read. Absent follows it; a version pins it. |
 | `name` | no | A label, so two keyrings for two servers are two distinct ones. Default `default`. |
 | `backend_type` | no | `auto` (default), `litellm`, `vllm`, `llama.cpp`, `ollama`, `lmstudio` or `openai-compatible`. Decides only which health endpoints are probed. |
 | `default_model` | no | The model used when a caller names none. |
 | `allow_private_urls` | no | Default `true`: loopback and private-network addresses are allowed (a local server is usually one). Link-local addresses, including the `169.254.169.254` cloud metadata address, are refused whatever this says. |
 | `timeout_seconds` | no | 1 to 300, default 10. A `chat_completion` waits up to six times as long. |
+| `wards` | no | The initial ward registry, read **once**, while the tool's database holds no wards: `{name: {profile, local, contract, …}}`, each `contract` a `hospital.profile/v1` contract. After that the database is the registry. |
+| `profiles` | no | The capacities to seed, read **once** while the database holds no profiles: `{name: {capacity, draining}}`. After that the database is the authority. |
+| `gateway` | no | A gateway whose `/routes` decides whether an external pool is actually served. Absent, routes are not checked and a reachable socket reads as ready — which is not the same thing. |
 
 **The API key is not an argument.** Arguments are part of the tool's identity and are readable by whoever may
 read the template. Set the key with the `set_api_key` tool; it is kept in the tool's database. A server that
@@ -146,6 +190,34 @@ itself. To reach a server on the machine the provider runs on, give that machine
 
 **No tool returns the API key.** Text a server sends back is shown with the key taken out of it.
 
+## The estate's tools
+
+| tool | what it does |
+|---|---|
+| `list_wards` | The board: every ward with its `hospital.profile/v1` contract, whether it is really answering (`active`, and `reason` when it is not), drain, capacity and the leases out on it. `local` is our metal; the board's own `active` says whether anything is serving. Each read probes every ward, all at once. |
+| `get_ward` | One ward **as registered**: its profile and its contract. The record, not the board. |
+| `refresh` | Probe now and answer the board — what `list_wards` does. A board is read, not kept, so this exists for a caller that means to say so. |
+| `set_contract` | Replace the contract of a ward that is there, refused unless it passes `hospital.profile/v1`. A name that is no ward is refused rather than made. |
+| `profiles` | Every profile: capacity, live leases and draining. Expired leases are swept before the count. |
+| `lease` | One slot on a profile until T (`profile`, optional `run_id`, `agent`, `ttl` 1–86400, default 300). Refused `at_capacity`, `draining`, `unknown_profile`, `ttl_out_of_range`. |
+| `lease_get` | One lease, and whether it is still live. |
+| `renew` | Push a live lease's expiry out, as the agent that took it. |
+| `release` | Give a slot back early, as the agent that took it. |
+| `set_capacity` | Change a profile's capacity, drain it, or both. |
+
+**A lease is a slot, not a permission.** Capacity is counted from *live* leases inside one transaction
+holding `pg_advisory_xact_lock(hashtext(profile))`, so two callers cannot both take the last slot, and
+expired leases are swept before every count.
+
+**A lease records its agent.** Name the `agent` when taking one: only that agent may renew or release it. A
+lease id alone is not an identity in a container that every agent holding the tool shares. A lease taken
+with no agent is open to whoever holds its id.
+
+**A ward's endpoint is judged like `base_url`.** Private networks are allowed — the estate's lanes are on the
+LAN — and link-local, unspecified, multicast and the `169.254.169.254` metadata address are refused. That
+matters because a ward's document arrives from the database, not from an argument, so whoever can write it
+could otherwise aim a probe at the metadata service.
+
 ## The API, for an agent's program
 
 An agent whose program declares this tool as a dependency can ask it, through the daemon's `dependency-tools
@@ -157,11 +229,22 @@ nothing else.
 | `POST /api/connection` `{}` | an agent | `{"connection":{"name","base_url","backend_type","default_model","allow_private_urls","timeout_seconds","api_key"?,"api_key_id"?}}`. The only place the key leaves the tool. |
 | `POST /api/status` `{}` | an agent or a client | The same with no key: `api_key_set`, `api_key_ending`. |
 | `POST /api/reports` `{"status","model"?}` | an agent | `204`. `status` is `success`, `authorization_failure`, `unreachable`, `model_not_found`, `usage_limited` or `error`. Shown by `list_runs`. |
+| `GET /api/wards` | an agent or a client | The board: the same answer as `list_wards`. |
+| `GET /api/wards/{name}` | an agent or a client | One ward as registered, the same as `get_ward`. |
+| `GET /api/profiles` | an agent or a client | The leases: the same answer as `profiles`. |
+
+The three reads are for a board or a console that knows the protocol and would rather not speak MCP: the
+shapes the estate's Watchtower board already reads. They are gated like `/api/status` — an agent or a client,
+never anyone else.
 
 ## Who gets the tools
 
 Anything that declares the keyring is served every tool, the key-setting ones included: declare it only on
 agents you trust with it.
+
+`set_contract` and `set_capacity` are **estate-wide controls**: whoever may use the tool may change what a
+ward admits, or drain a profile. The gate on them is who is given the tool, not the tool's own authority, so
+a keyring for one agent and a keyring that is the estate's board should not be the same declaration.
 
 ## Declaring it
 
@@ -181,3 +264,20 @@ In an agent template's `dependencies` (any agent-loop image takes them):
 
 The keyring is one for everything that declares it with the same arguments. Different arguments (or a
 different `name`) are a different keyring with a key of its own.
+
+### Declared by reference, so its identity does not move
+
+Arguments are hashed into the template's id, so changing one is changing the tool: every agent holding it
+holds a different template and has to be attached again. A declaration may name where its settings are
+instead, and keep its identity while what it points at changes:
+
+```json
+{
+  "arguments": { "config": "db:keyring/default", "version": 3 }
+}
+```
+
+`db:keyring/default` is a row of this tool's own template database; `file:/config/keyring.json` is a document
+mounted read-only. Without `version` the newest is read at every start; with it, the read is pinned, so a
+tool's identity is reproducible while the slot moves on. A `bao:` reference is refused by name until a vault
+backs it — the interface is there, the resolver is not.

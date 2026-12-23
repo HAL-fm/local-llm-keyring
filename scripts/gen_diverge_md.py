@@ -19,7 +19,7 @@ body = (root / "local-llm-keyring" / ".diverge-body.md").read_text()
 front = {
     "type": "tool",
     "name": "local-llm-keyring",
-    "description": "Holds the connection to a local OpenAI-compatible model server (LiteLLM, vLLM, llama.cpp, Ollama, LM Studio).",
+    "description": "Holds one local model server's connection, the estate's wards, and the leases on them.",
     "schema": schema,
     "memory": 134217728,
     "disk": 268435456,

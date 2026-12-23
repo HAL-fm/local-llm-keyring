@@ -13,7 +13,9 @@
 //! injects may not be up when the program starts.
 
 mod api;
+mod apothecary;
 mod arguments;
+mod config;
 mod endpoint;
 mod failure;
 #[cfg(test)]
@@ -26,6 +28,7 @@ mod store;
 #[cfg(test)]
 mod testing;
 mod tools;
+mod wards;
 
 use std::io::Write as _;
 use std::sync::Arc;
@@ -86,6 +89,9 @@ pub fn router(server: Server) -> axum::Router {
         .route(api::CONNECTION, axum::routing::post(api::connection))
         .route(api::STATUS, axum::routing::post(api::status))
         .route(api::REPORTS, axum::routing::post(api::reports))
+        .route(api::WARDS, axum::routing::get(api::wards))
+        .route(api::WARD, axum::routing::get(api::ward))
+        .route(api::PROFILES, axum::routing::get(api::profiles))
         .with_state(state)
         .nest_service("/mcp", mcp)
 }

@@ -33,6 +33,9 @@ use crate::tools;
 pub const CONNECTION: &str = "/api/connection";
 pub const STATUS: &str = "/api/status";
 pub const REPORTS: &str = "/api/reports";
+pub const WARDS: &str = "/api/wards";
+pub const WARD: &str = "/api/wards/{name}";
+pub const PROFILES: &str = "/api/profiles";
 
 type Refusal = (StatusCode, Json<Value>);
 
@@ -204,4 +207,42 @@ pub async fn reports(
         .await
         .map_err(store)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The estate's board, for a reader that knows the protocol: the shapes the console and the
+/// Watchtower board already read. An agent or a client may ask.
+pub async fn wards(
+    Shared(state): Shared<Arc<State>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, Refusal> {
+    agent_or_client(&headers)?;
+    tools::list_wards(&state, tools::NoParameters {})
+        .await
+        .map(Json)
+        .map_err(store)
+}
+
+/// One ward, by name.
+pub async fn ward(
+    Shared(state): Shared<Arc<State>>,
+    headers: HeaderMap,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Result<Json<Value>, Refusal> {
+    agent_or_client(&headers)?;
+    tools::get_ward(&state, tools::GetWard { name })
+        .await
+        .map(Json)
+        .map_err(store)
+}
+
+/// The leases, for the same reader.
+pub async fn profiles(
+    Shared(state): Shared<Arc<State>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, Refusal> {
+    agent_or_client(&headers)?;
+    tools::profiles(&state, tools::NoParameters {})
+        .await
+        .map(Json)
+        .map_err(store)
 }
